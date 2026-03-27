@@ -1,18 +1,13 @@
-const cron = require('node-cron');
 const SpaceWeatherData = require('../models/SpaceWeatherData');
 const AlertLog = require('../models/AlertLog');
 const { fetchAllSpaceWeatherData } = require('./noaaService');
 const { assessRiskStatus } = require('./riskAssessment');
 
-// Default thresholds used for global alert logging
 const DEFAULT_THRESHOLDS = {
   solarWindSpeed: 500,
   kIndex: 5,
 };
 
-/**
- * Fetch and store space weather data
- */
 async function fetchAndStoreData() {
   try {
     console.log('Fetching space weather data...');
@@ -35,10 +30,7 @@ async function fetchAndStoreData() {
   }
 }
 
-/**
- * Check conditions against default thresholds and log alerts globally
- */
-async function checkAndSendAlerts() {
+async function checkAndLogAlerts() {
   try {
     const latestData = await SpaceWeatherData.findOne().sort({ timestamp: -1 });
     if (!latestData) return;
@@ -47,7 +39,6 @@ async function checkAndSendAlerts() {
     const riskAssessment = assessRiskStatus({ solarWindSpeed, kIndex, atmosphericDrag, solarFlares });
 
     const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-
     const alertsToLog = [];
 
     if (riskAssessment.riskStatus === 'Danger') {
@@ -94,32 +85,4 @@ async function checkAndSendAlerts() {
   }
 }
 
-/**
- * Main cron job function
- */
-async function runCronJob() {
-  const result = await fetchAndStoreData();
-  if (result) {
-    await checkAndSendAlerts();
-  }
-}
-
-/**
- * Start all cron jobs (development only)
- */
-function startCronJobs() {
-  cron.schedule('*/15 * * * *', runCronJob, {
-    scheduled: true,
-    timezone: 'UTC',
-  });
-
-  setTimeout(runCronJob, 5000);
-
-  console.log('Cron jobs started: Data fetch every 15 minutes');
-}
-
-module.exports = {
-  startCronJobs,
-  fetchAndStoreData,
-  checkAndSendAlerts,
-};
+module.exports = { fetchAndStoreData, checkAndLogAlerts };

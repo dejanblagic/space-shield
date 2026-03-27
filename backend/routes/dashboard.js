@@ -6,7 +6,7 @@ const {
   XRAY_BAND,
   PROTON_BAND,
 } = require('../services/noaaService');
-const { fetchAndStoreData, checkAndSendAlerts } = require('../services/cronService');
+const { fetchAndStoreData, checkAndLogAlerts } = require('../services/dataService');
 
 const router = express.Router();
 
@@ -123,18 +123,15 @@ router.get('/goes-protons', async (req, res) => {
   }
 });
 
-/**
- * Manual sync: fetch latest space weather data from NOAA and store it.
- */
-router.post('/sync', authenticate, async (req, res) => {
+router.post('/sync', async (req, res) => {
   try {
     const result = await fetchAndStoreData();
     if (result) {
-      await checkAndSendAlerts();
+      await checkAndLogAlerts();
     }
     res.json({ ok: true, timestamp: new Date().toISOString() });
   } catch (error) {
-    console.error('Manual sync error:', error);
+    console.error('Sync error:', error);
     res.status(500).json({ error: 'Sync failed', detail: error.message });
   }
 });
