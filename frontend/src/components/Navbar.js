@@ -4,6 +4,8 @@ import ThemeToggle from './ThemeToggle';
 
 const NAV_LINKS = [
   { to: '/dashboard', label: 'Dashboard' },
+  { to: '/globe', label: 'Globe' },
+  { to: '/sun', label: 'Sun' },
   { to: '/history', label: 'History' },
   { to: '/alerts', label: 'Alerts' },
   { to: '/settings', label: 'Settings' },

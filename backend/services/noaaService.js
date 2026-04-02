@@ -262,6 +262,7 @@ async function fetchAllSpaceWeatherData() {
 
     return {
       solarWindSpeed: windSpeed,
+      solarWindDensity: solarWind?.density || 5,
       kIndex: kIdx,
       kpIndex: kIdx,
       solarFlares: flares,

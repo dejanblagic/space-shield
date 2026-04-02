@@ -18,6 +18,9 @@ const spaceWeatherDataSchema = new mongoose.Schema({
   kpIndex: {
     type: Number, // Planetary K-index
   },
+  solarWindDensity: {
+    type: Number, // protons/cm^3
+  },
   solarFlares: [{
     class: String, // X, M, C, B, A
     peakTime: Date,

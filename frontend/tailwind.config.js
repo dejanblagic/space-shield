@@ -32,6 +32,15 @@ module.exports = {
         glow: '0 0 20px rgba(6, 182, 212, 0.15)',
         'glow-lg': '0 0 40px rgba(6, 182, 212, 0.2)',
       },
+      keyframes: {
+        marquee: {
+          '0%': { transform: 'translateX(0%)' },
+          '100%': { transform: 'translateX(-50%)' },
+        },
+      },
+      animation: {
+        marquee: 'marquee 30s linear infinite',
+      },
       borderColor: {
         subtle: 'rgba(255, 255, 255, 0.06)',
       },

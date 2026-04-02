@@ -3,6 +3,8 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { SettingsProvider } from './context/SettingsContext';
 import { ThemeProvider } from './context/ThemeContext';
 import Dashboard from './pages/Dashboard';
+import Globe from './pages/Globe';
+import Sun from './pages/Sun';
 import History from './pages/History';
 import Alerts from './pages/Alerts';
 import Settings from './pages/Settings';
@@ -17,6 +19,8 @@ function App() {
             <Navbar />
             <Routes>
               <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/globe" element={<Globe />} />
+              <Route path="/sun" element={<Sun />} />
               <Route path="/history" element={<History />} />
               <Route path="/alerts" element={<Alerts />} />
               <Route path="/settings" element={<Settings />} />
