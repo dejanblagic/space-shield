@@ -1,5 +1,6 @@
 const express = require('express');
 const axios = require('axios');
+const sharp = require('sharp');
 const SpaceWeatherData = require('../models/SpaceWeatherData');
 const {
   fetchGoesXraySeries,
@@ -8,9 +9,12 @@ const {
   PROTON_BAND,
 } = require('../services/noaaService');
 const { fetchAndStoreData, checkAndLogAlerts } = require('../services/dataService');
-const { carringtonL0Degrees, carringtonL0Radians } = require('../utils/solarL0');
 
 const router = express.Router();
+
+// Feature gate: keep Sun-only endpoints in code, but unregistered by default.
+// Enable temporarily via environment: SUN_API_ENABLED=true
+const SUN_API_ENABLED = process.env.SUN_API_ENABLED === 'true';
 
 const GOES_CACHE_MS = 90 * 1000;
 const goesCache = { xray: new Map(), proton: new Map() };
@@ -24,17 +28,9 @@ const SDO_CACHE_MS = 15 * 60 * 1000;
 const sdoImageCache = new Map();
 const VALID_SDO_WAVELENGTHS = new Set(['0171', '0193', '0304', '1700', 'HMIBC', 'HMIIF']);
 
-// NOAA solar active regions cache
-const SOLAR_REGIONS_CACHE_MS = 10 * 60 * 1000;
-let solarRegionsCache = { data: null, t: 0 };
-
 // NSO/GONG synoptic magnetogram (magmap.nso.edu — HTML lists latest JPG path)
 const GONG_SYNOPTIC_CACHE_MS = 40 * 60 * 1000;
 let gongSynopticCache = { buf: null, t: 0, sourceUrl: null };
-
-// NASA DONKI CME (no API key for read-only WS in practice)
-const DONKI_CME_CACHE_MS = 25 * 60 * 1000;
-let donkiCmeCache = { data: null, t: 0 };
 
 // NOAA Kp forecast (3-day, 3h intervals)
 const KP_FORECAST_CACHE_MS = 10 * 60 * 1000;
@@ -68,53 +64,6 @@ function parseFarsideArList(text) {
     }
   }
   return regions;
-}
-
-function parseHemSourceLocation(s) {
-  if (!s || typeof s !== 'string') return null;
-  const m = s.trim().match(/^([NS])(\d+)([EW])(\d+)$/i);
-  if (!m) return null;
-  const lat = (m[1].toUpperCase() === 'S' ? -1 : 1) * parseInt(m[2], 10);
-  const lon = (m[3].toUpperCase() === 'W' ? -1 : 1) * parseInt(m[4], 10);
-  return { latitude: lat, longitude: lon };
-}
-
-function normalizeDonkiCme(c) {
-  const analyses = Array.isArray(c.cmeAnalyses) ? c.cmeAnalyses : [];
-  const a = analyses.find((x) => x.isMostAccurate) || analyses[0];
-  let latitude = a != null && a.latitude != null ? Number(a.latitude) : null;
-  let longitude = a != null && a.longitude != null ? Number(a.longitude) : null;
-  if (latitude == null && c.sourceLocation) {
-    const p = parseHemSourceLocation(c.sourceLocation);
-    if (p) {
-      latitude = p.latitude;
-      longitude = p.longitude;
-    }
-  }
-  // Best-effort Earth shock arrival time: from enlilList first, then top-level field
-  const enlilArrival = a?.enlilList?.find((e) => e.estimatedShockArrivalTime)?.estimatedShockArrivalTime || null;
-  const estimatedShockArrivalTime = enlilArrival || a?.estimatedShockArrivalTime || null;
-
-  // Approximate arrival from time21_5 + travel time if no explicit arrival given
-  let approxArrivalTime = estimatedShockArrivalTime;
-  if (!approxArrivalTime && a?.time21_5 && a?.speed > 0) {
-    // Distance from 21.5 Rs to 1 AU ≈ 134.7 million km
-    const remainingKm = 134_700_000;
-    const travelMs = (remainingKm / a.speed) * 1000; // speed in km/s
-    approxArrivalTime = new Date(new Date(a.time21_5).getTime() + travelMs).toISOString();
-  }
-
-  return {
-    id: c.activityID || c.activityId || `cme-${c.startTime}`,
-    startTime: c.startTime,
-    latitude,
-    longitude,
-    speed: a != null && a.speed != null ? Number(a.speed) : null,
-    halfAngle: a != null && a.halfAngle != null ? Number(a.halfAngle) : 35,
-    sourceLocation: c.sourceLocation || null,
-    estimatedShockArrivalTime,
-    approxArrivalTime,
-  };
 }
 
 async function resolveLatestGongSynopticUrl() {
@@ -301,40 +250,168 @@ router.get('/sdo-latest', async (req, res) => {
 /**
  * Proxy: NOAA SWPC solar active regions (sunspot groups with lat/lon).
  */
-router.get('/solar-regions', async (req, res) => {
-  try {
-    if (solarRegionsCache.data && Date.now() - solarRegionsCache.t < SOLAR_REGIONS_CACHE_MS) {
-      return res.json(solarRegionsCache.data);
-    }
-    const response = await axios.get(
-      'https://services.swpc.noaa.gov/json/solar_regions.json',
-      { timeout: 12000 },
-    );
-    solarRegionsCache = { data: response.data, t: Date.now() };
-    res.json(response.data);
-  } catch (err) {
-    console.error('Solar regions proxy error:', err.message);
-    if (solarRegionsCache.data) return res.json(solarRegionsCache.data);
-    res.status(502).json({ error: 'Solar regions data unavailable', detail: err.message });
-  }
-});
+if (SUN_API_ENABLED) {
+  // NOAA solar active regions cache
+  const SOLAR_REGIONS_CACHE_MS = 10 * 60 * 1000;
+  let solarRegionsCache = { data: null, t: 0 };
 
-/**
- * Carrington L0 (disk-center longitude) for Earth/far-side terminator on synoptic maps.
- */
-router.get('/solar-l0', (req, res) => {
-  const d = new Date();
-  res.json({
-    degrees: carringtonL0Degrees(d),
-    radians: carringtonL0Radians(d),
-    timestamp: d.toISOString(),
+  // NASA DONKI CME (no API key for read-only WS in practice)
+  const DONKI_CME_CACHE_MS = 25 * 60 * 1000;
+  let donkiCmeCache = { data: null, t: 0 };
+
+  const { carringtonL0Degrees, carringtonL0Radians } = require('../utils/solarL0');
+
+  function parseHemSourceLocation(s) {
+    if (!s || typeof s !== 'string') return null;
+    const m = s.trim().match(/^([NS])(\d+)([EW])(\d+)$/i);
+    if (!m) return null;
+    const lat = (m[1].toUpperCase() === 'S' ? -1 : 1) * parseInt(m[2], 10);
+    const lon = (m[3].toUpperCase() === 'W' ? -1 : 1) * parseInt(m[4], 10);
+    return { latitude: lat, longitude: lon };
+  }
+
+  function normalizeDonkiCme(c) {
+    const analyses = Array.isArray(c.cmeAnalyses) ? c.cmeAnalyses : [];
+    const a = analyses.find((x) => x.isMostAccurate) || analyses[0];
+    let latitude = a != null && a.latitude != null ? Number(a.latitude) : null;
+    let longitude = a != null && a.longitude != null ? Number(a.longitude) : null;
+    if (latitude == null && c.sourceLocation) {
+      const p = parseHemSourceLocation(c.sourceLocation);
+      if (p) {
+        latitude = p.latitude;
+        longitude = p.longitude;
+      }
+    }
+    // Best-effort Earth shock arrival time: from enlilList first, then top-level field
+    const enlilArrival =
+      a?.enlilList?.find((e) => e.estimatedShockArrivalTime)?.estimatedShockArrivalTime || null;
+    const estimatedShockArrivalTime = enlilArrival || a?.estimatedShockArrivalTime || null;
+
+    // Approximate arrival from time21_5 + travel time if no explicit arrival given
+    let approxArrivalTime = estimatedShockArrivalTime;
+    if (!approxArrivalTime && a?.time21_5 && a?.speed > 0) {
+      // Distance from 21.5 Rs to 1 AU ≈ 134.7 million km
+      const remainingKm = 134_700_000;
+      const travelMs = (remainingKm / a.speed) * 1000; // speed in km/s
+      approxArrivalTime = new Date(new Date(a.time21_5).getTime() + travelMs).toISOString();
+    }
+
+    return {
+      id: c.activityID || c.activityId || `cme-${c.startTime}`,
+      startTime: c.startTime,
+      latitude,
+      longitude,
+      speed: a != null && a.speed != null ? Number(a.speed) : null,
+      halfAngle: a != null && a.halfAngle != null ? Number(a.halfAngle) : 35,
+      sourceLocation: c.sourceLocation || null,
+      estimatedShockArrivalTime,
+      approxArrivalTime,
+    };
+  }
+
+  router.get('/solar-regions', async (req, res) => {
+    try {
+      if (solarRegionsCache.data && Date.now() - solarRegionsCache.t < SOLAR_REGIONS_CACHE_MS) {
+        return res.json(solarRegionsCache.data);
+      }
+      const response = await axios.get('https://services.swpc.noaa.gov/json/solar_regions.json', {
+        timeout: 12000,
+      });
+      solarRegionsCache = { data: response.data, t: Date.now() };
+      res.json(response.data);
+    } catch (err) {
+      console.error('Solar regions proxy error:', err.message);
+      if (solarRegionsCache.data) return res.json(solarRegionsCache.data);
+      res.status(502).json({ error: 'Solar regions data unavailable', detail: err.message });
+    }
   });
-});
+
+  /**
+   * Carrington L0 (disk-center longitude) for Earth/far-side terminator on synoptic maps.
+   */
+  router.get('/solar-l0', (req, res) => {
+    const d = new Date();
+    res.json({
+      degrees: carringtonL0Degrees(d),
+      radians: carringtonL0Radians(d),
+      timestamp: d.toISOString(),
+    });
+  });
+
+  /**
+   * Recent CMEs from NASA DONKI (latitude/longitude when available).
+   */
+  router.get('/donki-cmes', async (req, res) => {
+    try {
+      if (donkiCmeCache.data && Date.now() - donkiCmeCache.t < DONKI_CME_CACHE_MS) {
+        return res.json(donkiCmeCache.data);
+      }
+      const end = new Date();
+      const start = new Date(end.getTime() - 7 * 86400000);
+      const fmt = (dt) => dt.toISOString().slice(0, 10);
+      const url = `https://kauai.ccmc.gsfc.nasa.gov/DONKI/WS/get/CME?startDate=${fmt(start)}&endDate=${fmt(end)}`;
+      const response = await axios.get(url, { timeout: 45000 });
+      const raw = Array.isArray(response.data) ? response.data : [];
+      const items = raw
+        .map(normalizeDonkiCme)
+        .filter((c) => c.latitude != null && c.longitude != null);
+      const payload = { items, source: 'NASA DONKI', fetchedAt: new Date().toISOString() };
+      donkiCmeCache = { data: payload, t: Date.now() };
+      res.json(payload);
+    } catch (err) {
+      console.error('DONKI CME proxy error:', err.message);
+      if (donkiCmeCache.data) return res.json(donkiCmeCache.data);
+      res.status(502).json({ error: 'DONKI CME data unavailable', detail: err.message });
+    }
+  });
+}
 
 /**
  * Latest NSO/GONG zero-point corrected synoptic magnetogram (full-sphere Carrington map, JPEG).
  * Scrapes https://magmap.nso.edu/ for the current image path, then proxies the file.
  */
+/**
+ * Remove baked-in coordinate grid/labels from the GONG magnetogram.
+ *
+ * The GONG synoptic JPEG has thin grid lines (~1px) and text labels overlaid
+ * on the actual magnetogram data. A median filter is ideal for removing thin
+ * lines because it preserves edges of real features (sunspots/faculae) while
+ * replacing isolated pixel spikes (grid lines, text strokes) with the median
+ * of their neighbours.
+ *
+ * Pipeline:
+ *  1. Crop the outer border (which has date/scale annotations)
+ *  2. Convert to greyscale (we only need magnetic field intensity)
+ *  3. Apply median filter (size 5) — kills 1-3px lines and text
+ *  4. Apply a very gentle blur (sigma 0.8) to smooth any remaining jaggies
+ *  5. Scale back to original dimensions and export as JPEG
+ */
+async function cleanGongMagnetogram(rawBuf) {
+  const meta = await sharp(rawBuf).metadata();
+  const { width, height } = meta;
+
+  // Border pixel estimates for the 420×240 GONG image.
+  // Top: date/CR labels (~8%), Bottom: longitude scale (~13%), Sides: lat labels (~6%)
+  const cropTop    = Math.round(height * 0.09);
+  const cropBottom = Math.round(height * 0.14);
+  const cropLeft   = Math.round(width  * 0.06);
+  const cropRight  = Math.round(width  * 0.06);
+
+  const dataW = width  - cropLeft - cropRight;
+  const dataH = height - cropTop  - cropBottom;
+
+  const cleaned = await sharp(rawBuf)
+    .extract({ left: cropLeft, top: cropTop, width: dataW, height: dataH })
+    .greyscale()
+    .median(5)          // removes thin lines/text (odd integer, ≥3)
+    .blur(0.8)          // smooth residual artifacts
+    .resize(width, height, { fit: 'fill', kernel: 'lanczos3' }) // restore full size
+    .jpeg({ quality: 92 })
+    .toBuffer();
+
+  return cleaned;
+}
+
 router.get('/gong-synoptic', async (req, res) => {
   const now = Date.now();
   if (gongSynopticCache.buf && now - gongSynopticCache.t < GONG_SYNOPTIC_CACHE_MS) {
@@ -346,7 +423,8 @@ router.get('/gong-synoptic', async (req, res) => {
   try {
     const url = await resolveLatestGongSynopticUrl();
     const response = await axios.get(url, { responseType: 'arraybuffer', timeout: 25000 });
-    const buf = Buffer.from(response.data);
+    const rawBuf = Buffer.from(response.data);
+    const buf = await cleanGongMagnetogram(rawBuf);
     gongSynopticCache = { buf, t: now, sourceUrl: url };
     res.set('Content-Type', 'image/jpeg');
     res.set('Cache-Control', 'public, max-age=2400');
@@ -360,31 +438,6 @@ router.get('/gong-synoptic', async (req, res) => {
       return res.send(gongSynopticCache.buf);
     }
     res.status(502).json({ error: 'GONG synoptic map unavailable', detail: err.message });
-  }
-});
-
-/**
- * Recent CMEs from NASA DONKI (latitude/longitude when available).
- */
-router.get('/donki-cmes', async (req, res) => {
-  try {
-    if (donkiCmeCache.data && Date.now() - donkiCmeCache.t < DONKI_CME_CACHE_MS) {
-      return res.json(donkiCmeCache.data);
-    }
-    const end = new Date();
-    const start = new Date(end.getTime() - 7 * 86400000);
-    const fmt = (dt) => dt.toISOString().slice(0, 10);
-    const url = `https://kauai.ccmc.gsfc.nasa.gov/DONKI/WS/get/CME?startDate=${fmt(start)}&endDate=${fmt(end)}`;
-    const response = await axios.get(url, { timeout: 45000 });
-    const raw = Array.isArray(response.data) ? response.data : [];
-    const items = raw.map(normalizeDonkiCme).filter((c) => c.latitude != null && c.longitude != null);
-    const payload = { items, source: 'NASA DONKI', fetchedAt: new Date().toISOString() };
-    donkiCmeCache = { data: payload, t: Date.now() };
-    res.json(payload);
-  } catch (err) {
-    console.error('DONKI CME proxy error:', err.message);
-    if (donkiCmeCache.data) return res.json(donkiCmeCache.data);
-    res.status(502).json({ error: 'DONKI CME data unavailable', detail: err.message });
   }
 });
 

@@ -3,7 +3,6 @@ import { Canvas, useFrame, useThree, useLoader } from '@react-three/fiber';
 import { OrbitControls, Stars } from '@react-three/drei';
 import * as THREE from 'three';
 import axios from 'axios';
-import { useTheme } from '../context/ThemeContext';
 import MagnetosphereFieldLines, { magnetopauseStandoff } from '../components/MagnetosphereFieldLines';
 
 const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5001/api';
@@ -152,14 +151,22 @@ const auroraFragmentShader = `
     float raw = texture2D(uAuroraMap, vUv).r;
     if (raw < 0.02) { gl_FragColor = vec4(0.0); return; }
 
-    /* ── Latitude-based auroral oval mask (Kp-responsive) ──────── */
+    /* ── Latitude-based auroral oval (Kp + OVATION intensity) ──── */
     float latDeg = 90.0 - vUv.y * 180.0;
     float absLat = abs(latDeg);
     float kpN    = clamp(uKpIndex / 9.0, 0.0, 1.0);
-    float latLow  = mix(60.0, 40.0, kpN);
-    float latHigh = latLow + 18.0;
-    float latMask = smoothstep(latLow, latHigh, absLat);
+    /* Quieter conditions: mostly >64°; severe Kp9: oval toward ~50° (NOAA-like, not mid-lat soup) */
+    float latLowBase = mix(64.0, 50.0, kpN);
+    float bandW      = 12.0;
+    /* Strong map signal (~>50% "probability"): pull equatorward edge poleward so curtains match forecast scale */
+    float tighten    = smoothstep(0.5, 1.0, raw) * 6.0;
+    float lat0       = latLowBase + tighten;
+    float latMask    = smoothstep(lat0, lat0 + bandW, absLat);
     raw *= latMask;
+    if (raw < 0.02) { gl_FragColor = vec4(0.0); return; }
+
+    /* Suppress very faint equatorward fringe (same idea as forecast alpha curve) */
+    raw *= smoothstep(0.05, 0.30, raw);
     if (raw < 0.02) { gl_FragColor = vec4(0.0); return; }
 
     /* ── Day/night fading ──────────────────────────────────────── */
@@ -168,9 +175,6 @@ const auroraFragmentShader = `
     nightFade = max(nightFade, 0.04);
     raw *= nightFade;
     if (raw < 0.015) { gl_FragColor = vec4(0.0); return; }
-
-    // Base oval glow (faint) so you can read full auroral region
-    float baseGlow = smoothstep(0.02, 0.25, raw) * 0.55;
 
     /* ── Animated curtain structure ────────────────────────────── */
     float u = vUv.x, t = uTime;
@@ -187,32 +191,15 @@ const auroraFragmentShader = `
     float dynMod    = (0.45 * ray + 0.35 * sway + 0.2) * flicker;
     float intensity = raw * dynMod;
 
-    /* ── Altitude-proxy colours (distance from oval center) ────── */
-    float ovalCenter = mix(68.0, 58.0, kpN);
-
-    vec3 cGreen  = vec3(0.05, 0.95, 0.30);
-    vec3 cTeal   = vec3(0.00, 0.78, 0.48);
-    vec3 cRed    = vec3(0.82, 0.10, 0.08);
-    vec3 cPurple = vec3(0.38, 0.04, 0.62);
-    vec3 cWhite  = vec3(0.70, 1.00, 0.82);
-
-    float colorVar = noise(vec2(u * 18.0 + t * 0.02, absLat * 0.3));
-    vec3 color = mix(cGreen, cTeal, colorVar * 0.5);
-
-    float poleward    = clamp((absLat - ovalCenter) / 12.0, 0.0, 1.0);
-    color = mix(color, cRed, poleward * 0.45);
-
-    float equatorward = clamp((ovalCenter - absLat) / 12.0, 0.0, 1.0);
-    color = mix(color, cPurple, equatorward * 0.28);
-
-    color = mix(color, cWhite, smoothstep(0.5, 0.85, intensity));
+    // Single green; keep curtain motion as brightness variation (not hue).
+    vec3 color = vec3(0.10, 1.00, 0.25) * mix(0.75, 1.15, clamp(dynMod, 0.0, 1.0));
 
     /* ── Alpha with limb handling ──────────────────────────────── */
-    float alphaBase = baseGlow * 0.22;
-    float alphaCurt = smoothstep(0.0, 0.1, intensity) * 0.62;
     float facing = max(vViewNormal.z, 0.0);
     float limb = (0.3 + 0.7 * facing);
-    float alpha = (alphaBase + alphaCurt) * limb;
+    // Opacity encodes OVATION probability: 100% -> fully opaque, 50% -> 50% opacity.
+    float p = clamp(raw, 0.0, 1.0);
+    float alpha = p * 0.75 * limb;
 
     gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.75));
   }
@@ -227,27 +214,19 @@ const auroraForecastFragmentShader = `
   varying vec3 vViewNormal;
   varying vec3 vLocalNormal;
 
-  vec3 rampRYG(float t) {
-    t = clamp(t, 0.0, 1.0);
-    vec3 red = vec3(0.95, 0.15, 0.10);
-    vec3 yellow = vec3(0.98, 0.90, 0.10);
-    vec3 green = vec3(0.10, 1.00, 0.25);
-    return (t < 0.5)
-      ? mix(red, yellow, t * 2.0)
-      : mix(yellow, green, (t - 0.5) * 2.0);
-  }
-
   void main() {
     float raw = texture2D(uAuroraMap, vUv).r;
     if (raw < 0.01) { gl_FragColor = vec4(0.0); return; }
 
-    // NOAA-style ring readability (use Kp to widen oval a bit)
+    // Same oval geometry as curtains mode (Kp + high-intensity tightening)
     float latDeg = 90.0 - vUv.y * 180.0;
     float absLat = abs(latDeg);
     float kpN    = clamp(uKpIndex / 9.0, 0.0, 1.0);
-    float latLow  = mix(60.0, 40.0, kpN);
-    float latHigh = latLow + 18.0;
-    float latMask = smoothstep(latLow, latHigh, absLat);
+    float latLowBase = mix(64.0, 50.0, kpN);
+    float bandW      = 12.0;
+    float tighten    = smoothstep(0.5, 1.0, raw) * 6.0;
+    float lat0       = latLowBase + tighten;
+    float latMask    = smoothstep(lat0, lat0 + bandW, absLat);
 
     float p = clamp(raw * 1.15, 0.0, 1.0) * latMask;
     if (p < 0.01) { gl_FragColor = vec4(0.0); return; }
@@ -257,11 +236,11 @@ const auroraForecastFragmentShader = `
     float night  = smoothstep(0.25, -0.25, sunDot);
     float dayDim = mix(0.35, 1.0, night);
 
-    vec3 col = rampRYG(p);
+    vec3 col = vec3(0.10, 1.00, 0.25);
 
     float facing = max(vViewNormal.z, 0.0);
     float limb = (0.25 + 0.75 * facing);
-    float alpha = smoothstep(0.05, 0.35, p) * 0.70 * limb * dayDim;
+    float alpha = clamp(p, 0.0, 1.0) * 0.80 * limb * dayDim;
 
     gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.8));
   }
@@ -509,11 +488,15 @@ const earthBWFragmentShader = `
   }
 `;
 
-function Earth({ kIndex, riskStatus, viewMode }) {
+// Limb glow: natural Rayleigh-style blue (not tied to space-weather alert level)
+const ATMOSPHERE_LIMB_COLOR = '#6eb8f0';
+const ATMOSPHERE_LIMB_INTENSITY = 0.52;
+
+function Earth({ kIndex, viewMode }) {
   const groupRef = useRef();
   const atmUniforms = useRef({
-    uGlowColor: { value: new THREE.Color('#06b6d4') },
-    uIntensity: { value: 0.6 },
+    uGlowColor: { value: new THREE.Color(ATMOSPHERE_LIMB_COLOR) },
+    uIntensity: { value: ATMOSPHERE_LIMB_INTENSITY },
   });
   const earthUniforms = useRef({
     uDayMap: { value: null },
@@ -527,10 +510,9 @@ function Earth({ kIndex, riskStatus, viewMode }) {
   const nightTexture = useLoader(THREE.TextureLoader, '/earth-night.jpg');
 
   useEffect(() => {
-    const glowColors = { Danger: '#ff2244', Caution: '#ffaa00', Safe: '#06b6d4' };
-    atmUniforms.current.uGlowColor.value.set(glowColors[riskStatus] || '#06b6d4');
-    atmUniforms.current.uIntensity.value = 0.4 + (kIndex / 9) * 0.6;
-  }, [riskStatus, kIndex]);
+    atmUniforms.current.uGlowColor.value.set(ATMOSPHERE_LIMB_COLOR);
+    atmUniforms.current.uIntensity.value = ATMOSPHERE_LIMB_INTENSITY;
+  }, []);
 
   useEffect(() => {
     earthUniforms.current.uDayMap.value = dayTexture;
@@ -589,35 +571,87 @@ function Earth({ kIndex, riskStatus, viewMode }) {
 /*  Solar wind particles streaming toward Earth                       */
 /* ------------------------------------------------------------------ */
 
-function SolarWindParticles({ speed = 400, count = 200 }) {
+function SolarWindParticles({ speed = 400, count = 200, sunDir, showMagnetosphere = false }) {
   const ref = useRef();
+  const tmpH = useRef(new THREE.Vector3());
+  const e1 = useRef(new THREE.Vector3());
+  const e2 = useRef(new THREE.Vector3());
+
   const positions = useMemo(() => {
     const arr = new Float32Array(count * 3);
+    const d = sunDir.clone().normalize();
+    const hp = tmpH.current;
+    if (Math.abs(d.y) < 0.9) hp.set(0, 1, 0);
+    else hp.set(1, 0, 0);
+    const x1 = new THREE.Vector3().crossVectors(hp, d).normalize();
+    const x2 = new THREE.Vector3().crossVectors(d, x1).normalize();
+    const spread = showMagnetosphere ? 7.0 : 3.0;
+    const dMin = showMagnetosphere ? 4.5 : 2.0;
+    const dSpan = showMagnetosphere ? 17.5 : 6.5;
     for (let i = 0; i < count; i++) {
-      arr[i * 3] = -5 - Math.random() * 5;     // Start from left (sun side)
-      arr[i * 3 + 1] = (Math.random() - 0.5) * 3;
-      arr[i * 3 + 2] = (Math.random() - 0.5) * 3;
+      const dist = dMin + Math.random() * dSpan;
+      const u = (Math.random() - 0.5) * spread;
+      const v = (Math.random() - 0.5) * spread;
+      arr[i * 3]     = d.x * dist + x1.x * u + x2.x * v;
+      arr[i * 3 + 1] = d.y * dist + x1.y * u + x2.y * v;
+      arr[i * 3 + 2] = d.z * dist + x1.z * u + x2.z * v;
     }
     return arr;
-  }, [count]);
+  }, [count, sunDir, showMagnetosphere]);
 
   useFrame(() => {
     if (!ref.current) return;
     const pos = ref.current.geometry.attributes.position;
-    const speedFactor = Math.min(speed, 1000) / 400 * 0.03;
+    const arr = pos.array;
+    const nx = sunDir.x;
+    const ny = sunDir.y;
+    const nz = sunDir.z;
+    const invLen = 1 / Math.max(Math.hypot(nx, ny, nz), 1e-6);
+    const dlx = nx * invLen;
+    const dly = ny * invLen;
+    const dlz = nz * invLen;
+    const speedMul = showMagnetosphere ? 0.042 : 0.028;
+    const speedFactor = (Math.min(speed, 1000) / 400) * speedMul;
+    const fx = -dlx * speedFactor;
+    const fy = -dly * speedFactor;
+    const fz = -dlz * speedFactor;
+
+    const sp = showMagnetosphere ? 7.0 : 2.8;
+    const dMin = showMagnetosphere ? 4.0 : 1.9;
+    const dSpan = showMagnetosphere ? 18.0 : 5.2;
+
+    const hp = tmpH.current;
+    if (Math.abs(dly) < 0.9) hp.set(0, 1, 0);
+    else hp.set(1, 0, 0);
+    e1.current.crossVectors(hp, sunDir).normalize();
+    e2.current.crossVectors(sunDir, e1.current).normalize();
+    const e1x = e1.current.x, e1y = e1.current.y, e1z = e1.current.z;
+    const e2x = e2.current.x, e2y = e2.current.y, e2z = e2.current.z;
+
     for (let i = 0; i < count; i++) {
-      pos.array[i * 3] += speedFactor;
-      if (pos.array[i * 3] > 2) {
-        pos.array[i * 3] = -5 - Math.random() * 3;
-        pos.array[i * 3 + 1] = (Math.random() - 0.5) * 3;
-        pos.array[i * 3 + 2] = (Math.random() - 0.5) * 3;
+      let x = arr[i * 3] + fx;
+      let y = arr[i * 3 + 1] + fy;
+      let z = arr[i * 3 + 2] + fz;
+      const dist = Math.hypot(x, y, z);
+      const sunward = x * dlx + y * dly + z * dlz;
+      const tooFarSun = showMagnetosphere && sunward > 26;
+      if (dist < 1.08 || sunward < -0.25 || tooFarSun) {
+        const dist0 = dMin + Math.random() * dSpan;
+        const u = (Math.random() - 0.5) * sp;
+        const v = (Math.random() - 0.5) * sp;
+        x = dlx * dist0 + e1x * u + e2x * v;
+        y = dly * dist0 + e1y * u + e2y * v;
+        z = dlz * dist0 + e1z * u + e2z * v;
       }
+      arr[i * 3] = x;
+      arr[i * 3 + 1] = y;
+      arr[i * 3 + 2] = z;
     }
     pos.needsUpdate = true;
   });
 
   return (
-    <points ref={ref}>
+    <points ref={ref} frustumCulled={false}>
       <bufferGeometry>
         <bufferAttribute
           attach="attributes-position"
@@ -628,11 +662,12 @@ function SolarWindParticles({ speed = 400, count = 200 }) {
       </bufferGeometry>
       <pointsMaterial
         color="#ffcc44"
-        size={0.015}
+        size={showMagnetosphere ? 0.026 : 0.016}
         transparent
-        opacity={0.6}
+        opacity={showMagnetosphere ? 0.72 : 0.6}
         blending={THREE.AdditiveBlending}
         depthWrite={false}
+        sizeAttenuation
       />
     </points>
   );
@@ -645,7 +680,8 @@ function SolarWindParticles({ speed = 400, count = 200 }) {
 function CameraController({ showMagnetosphere }) {
   const { camera } = useThree();
   useEffect(() => {
-    camera.position.set(0, 0.5, 2.8);
+    // Start from a tilted (~45°) angle so auroral ovals are visible immediately.
+    camera.position.set(0.8, 2.0, 1.9);
     camera.lookAt(0, 0, 0);
   }, [camera]);
   return (
@@ -668,7 +704,6 @@ function CameraController({ showMagnetosphere }) {
 
 function GlobeScene({ data, viewMode, showMagnetosphere, stormForecast }) {
   const kIndex = data?.kIndex || 0;
-  const riskStatus = data?.riskStatus || 'Safe';
   const windSpeed = data?.solarWindSpeed || 400;
   const sunDir = useMemo(() => computeSunDir(new Date()), []);
 
@@ -681,10 +716,20 @@ function GlobeScene({ data, viewMode, showMagnetosphere, stormForecast }) {
       <ambientLight intensity={0.15} />
       <directionalLight position={sunDir.clone().multiplyScalar(6)} intensity={0.4} color="#ffe0b2" />
 
-      <Earth kIndex={kIndex} riskStatus={riskStatus} viewMode={viewMode} />
+      <Earth kIndex={kIndex} viewMode={viewMode} />
 
       {/* Solar wind particles */}
-      <SolarWindParticles speed={windSpeed} count={Math.min(Math.floor(windSpeed / 2), 400)} />
+      <SolarWindParticles
+        key={showMagnetosphere ? 'mag-sw' : 'glob-sw'}
+        speed={windSpeed}
+        count={
+          showMagnetosphere
+            ? Math.min(Math.floor(windSpeed / 2) + 280, 720)
+            : Math.min(Math.floor(windSpeed / 2), 400)
+        }
+        sunDir={sunDir}
+        showMagnetosphere={showMagnetosphere}
+      />
 
       {/* Magnetosphere field lines */}
       {showMagnetosphere && (
@@ -1096,7 +1141,6 @@ const Globe = () => {
   const [viewMode, setViewMode] = useState('curtains');
   const [showMagnetosphere, setShowMagnetosphere] = useState(false);
   const [stormForecast, setStormForecast] = useState(null);
-  const { resolvedTheme } = useTheme();
 
   const fetchData = useCallback(async () => {
     try {

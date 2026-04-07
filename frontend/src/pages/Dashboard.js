@@ -17,14 +17,89 @@ const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5001/api
 
 const SWPC_IMG_BASE = 'https://services.swpc.noaa.gov/images/animations';
 
-const LIVE_IMAGES = [
-  { label: 'SUVI 195 Å (EUV)', src: `${SWPC_IMG_BASE}/suvi/primary/195/latest.png` },
-  { label: 'SUVI 304 Å', src: `${SWPC_IMG_BASE}/suvi/primary/304/latest.png` },
-  { label: 'Aurora — northern hemisphere', src: `${SWPC_IMG_BASE}/ovation/north/latest.jpg` },
-  { label: 'Aurora — southern hemisphere', src: `${SWPC_IMG_BASE}/ovation/south/latest.jpg` },
-  { label: 'LASCO C2 (CME)', src: `${SWPC_IMG_BASE}/lasco-c2/latest.jpg` },
-  { label: 'CCOR-1 coronagraph', src: `${SWPC_IMG_BASE}/ccor1/latest.jpg` },
+/** GOES-19 SUVI EUV channels (full-disk), plus composite map */
+const SUVI_PRIMARY = [
+  { wl: '094', label: 'SUVI 94 Å' },
+  { wl: '131', label: 'SUVI 131 Å' },
+  { wl: '171', label: 'SUVI 171 Å' },
+  { wl: '195', label: 'SUVI 195 Å' },
+  { wl: '284', label: 'SUVI 284 Å' },
+  { wl: '304', label: 'SUVI 304 Å' },
 ];
+
+/** SDO latest disk images (proxied in backend — avoids browser CORS) */
+const SDO_PROXY_WL = [
+  { code: '0171', label: 'SDO / AIA 171 Å' },
+  { code: '0193', label: 'SDO / AIA 193 Å' },
+  { code: '0304', label: 'SDO / AIA 304 Å' },
+  { code: '1700', label: 'SDO / AIA 1700 Å' },
+  { code: 'HMIBC', label: 'SDO / HMI line-of-sight magnetogram' },
+  { code: 'HMIIF', label: 'SDO / HMI continuum' },
+];
+
+function buildLiveImageSections(apiBase) {
+  const sunSwpc = SUVI_PRIMARY.map(({ wl, label }) => ({
+    label,
+    src: `${SWPC_IMG_BASE}/suvi/primary/${wl}/latest.png`,
+  }));
+  sunSwpc.push({
+    label: 'SUVI — six-channel map',
+    src: `${SWPC_IMG_BASE}/suvi/primary/map/latest.png`,
+  });
+  sunSwpc.push({
+    label: 'SDO HMI intensitygram (SWPC 512)',
+    src: `${SWPC_IMG_BASE}/sdo-hmii/latest.jpg`,
+  });
+
+  const sunSdo = SDO_PROXY_WL.map(({ code, label }) => ({
+    label,
+    src: `${apiBase}/dashboard/sdo-latest?wavelength=${code}`,
+  }));
+
+  const sunProxy = [
+    {
+      label: 'GONG synoptic magnetogram (full Sun)',
+      src: `${apiBase}/dashboard/gong-synoptic`,
+    },
+    {
+      label: 'HMI far-side + front composite (JSOC)',
+      src: `${apiBase}/dashboard/farside-composite`,
+    },
+  ];
+
+  const cme = [
+    { label: 'LASCO C2 (SOHO)', src: `${SWPC_IMG_BASE}/lasco-c2/latest.jpg` },
+    { label: 'LASCO C3 (SOHO)', src: `${SWPC_IMG_BASE}/lasco-c3/latest.jpg` },
+    { label: 'CCOR-1 coronagraph (GOES)', src: `${SWPC_IMG_BASE}/ccor1/latest.jpg` },
+    { label: 'CCOR-1 difference (transients)', src: `${SWPC_IMG_BASE}/ccor1-diff/latest.jpg` },
+  ];
+
+  const aurora = [
+    { label: 'OVATION — northern hemisphere', src: `${SWPC_IMG_BASE}/ovation/north/latest.jpg` },
+    { label: 'OVATION — southern hemisphere', src: `${SWPC_IMG_BASE}/ovation/south/latest.jpg` },
+  ];
+
+  return [
+    {
+      id: 'sun',
+      title: 'Sun',
+      blurb: 'SUVI, SDO/AIA & HMI, GONG Carrington map, and JSOC far-side composite.',
+      items: [...sunSwpc, ...sunSdo, ...sunProxy],
+    },
+    {
+      id: 'cme',
+      title: 'CME',
+      blurb: 'White-light coronagraphs on SWPC (LASCO, CCOR-1).',
+      items: cme,
+    },
+    {
+      id: 'aurora',
+      title: 'Aurora',
+      blurb: 'OVATION auroral oval — latest frame.',
+      items: aurora,
+    },
+  ];
+}
 
 function sortByTimeMs(rows) {
   return [...rows].sort(
@@ -61,10 +136,15 @@ const Dashboard = () => {
   const [imgBust, setImgBust] = useState(() => Date.now());
   const [imageLightbox, setImageLightbox] = useState(null);
 
-  const imageUrlWithBust = useCallback(
-    (src) => `${src}?_=${imgBust}`,
-    [imgBust],
+  const liveImageSections = useMemo(
+    () => buildLiveImageSections(API_BASE_URL),
+    [API_BASE_URL],
   );
+
+  const imageUrlWithBust = useCallback((src) => {
+    const sep = src.includes('?') ? '&' : '?';
+    return `${src}${sep}_=${imgBust}`;
+  }, [imgBust]);
 
   const chartPoints = useMemo(() => {
     const sorted = sortByTimeMs(recentData);
@@ -365,7 +445,7 @@ const Dashboard = () => {
           Live Observations
         </h2>
         <p className="mb-4 text-xs text-zinc-500 dark:text-zinc-600">
-          Latest frame from SWPC &middot;{' '}
+          NOAA SWPC latest frames, SDO/GONG/JSOC via this app&apos;s API (CORS-safe) &middot;{' '}
           <a
             href="https://www.swpc.noaa.gov/"
             target="_blank"
@@ -375,31 +455,41 @@ const Dashboard = () => {
             Full animations
           </a>
         </p>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {LIVE_IMAGES.map((item) => (
-            <div
-              key={item.label}
-              className="overflow-hidden rounded-md border border-zinc-200 bg-white dark:border-white/[0.06] dark:bg-[#050505]"
-            >
-              <div className="px-3 py-2 text-[10px] font-medium uppercase tracking-wider text-zinc-400 border-b border-zinc-100 dark:text-zinc-500 dark:border-white/[0.04]">
-                {item.label}
-              </div>
-              <button
-                type="button"
-                onClick={() => setImageLightbox({ label: item.label, src: item.src })}
-                className="bg-zinc-100 dark:bg-black aspect-video w-full flex items-center justify-center cursor-zoom-in group focus:outline-none focus-visible:ring-1 focus-visible:ring-cyan-500 dark:focus-visible:ring-accent"
-                aria-label={`Open ${item.label} full screen`}
-              >
-                <img
-                  src={imageUrlWithBust(item.src)}
-                  alt=""
-                  className="max-h-full max-w-full object-contain pointer-events-none group-hover:opacity-90 transition-opacity"
-                  loading="lazy"
-                />
-              </button>
+        {liveImageSections.map((section) => (
+          <div key={section.id} className="mb-10 last:mb-0">
+            <h3 className="mb-1 text-xs font-bold uppercase tracking-wider text-zinc-800 dark:text-zinc-200">
+              {section.title}
+            </h3>
+            {section.blurb && (
+              <p className="mb-3 text-[11px] text-zinc-500 dark:text-zinc-600">{section.blurb}</p>
+            )}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {section.items.map((item) => (
+                <div
+                  key={`${section.id}-${item.label}`}
+                  className="overflow-hidden rounded-md border border-zinc-200 bg-white dark:border-white/[0.06] dark:bg-[#050505]"
+                >
+                  <div className="px-3 py-2 text-[10px] font-medium uppercase tracking-wider text-zinc-400 border-b border-zinc-100 dark:text-zinc-500 dark:border-white/[0.04]">
+                    {item.label}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setImageLightbox({ label: item.label, src: item.src })}
+                    className="bg-zinc-100 dark:bg-black aspect-video w-full flex items-center justify-center cursor-zoom-in group focus:outline-none focus-visible:ring-1 focus-visible:ring-cyan-500 dark:focus-visible:ring-accent"
+                    aria-label={`Open ${item.label} full screen`}
+                  >
+                    <img
+                      src={imageUrlWithBust(item.src)}
+                      alt=""
+                      className="max-h-full max-w-full object-contain pointer-events-none group-hover:opacity-90 transition-opacity"
+                      loading="lazy"
+                    />
+                  </button>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          </div>
+        ))}
       </div>
 
       {imageLightbox && (

@@ -83,9 +83,13 @@ function helioLonToCarrington(l0Deg, helioLonDeg) {
 const gongSunVert = `
   varying vec3 vNormal;
   varying vec3 vViewNormal;
+  varying vec3 vPosition;
+  varying vec3 vWorldPos;
   void main() {
     vNormal = normalize(normal);
     vViewNormal = normalize(normalMatrix * normal);
+    vPosition = position;
+    vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
@@ -98,18 +102,53 @@ const gongSunFrag = `
 
   varying vec3 vNormal;
   varying vec3 vViewNormal;
+  varying vec3 vPosition;
+  varying vec3 vWorldPos;
 
+  /* ---- noise ---- */
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float hash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+
   float n2(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash(i), hash(i + vec2(1,0)), f.x),
-               mix(hash(i + vec2(0,1)), hash(i + vec2(1,1))), f.x), f.y);
+               mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
   }
+
+  float n3(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n00 = mix(hash3(i), hash3(i + vec3(1,0,0)), f.x);
+    float n01 = mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x);
+    float n10 = mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x);
+    float n11 = mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x);
+    return mix(mix(n00, n01, f.y), mix(n10, n11, f.y), f.z);
+  }
+
   float fbm(vec2 p) {
     float v = 0.0, a = 0.5;
-    for (int k = 0; k < 4; k++) { v += a * n2(p); p *= 2.1; a *= 0.5; }
+    for (int k = 0; k < 6; k++) { v += a * n2(p); p *= 2.03; a *= 0.48; }
     return v;
+  }
+
+  float fbm3(vec3 p) {
+    float v = 0.0, a = 0.5;
+    for (int k = 0; k < 5; k++) { v += a * n3(p); p *= 2.07; a *= 0.46; }
+    return v;
+  }
+
+  /* ---- granulation cells (Voronoi-like) ---- */
+  float cellNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    float md = 1.0;
+    for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++) {
+      vec2 nb = vec2(float(x), float(y));
+      vec2 pt = nb + vec2(hash(i + nb), hash(i + nb + vec2(57.0, 113.0))) - f;
+      md = min(md, dot(pt, pt));
+    }
+    return sqrt(md);
   }
 
   void main() {
@@ -119,55 +158,123 @@ const gongSunFrag = `
     float uM = fract(lon / (2.0 * 3.14159265) + 0.5 + uLonPhase);
     float vM = 0.5 - 0.5 * sin(lat);
 
+    /* ---- magnetogram sampling (clean image from backend) ---- */
     vec3 raw = texture2D(uMag, vec2(uM, vM)).rgb;
-    float L = dot(raw, vec3(0.299, 0.587, 0.114));
-    float mag = (L - 0.5) * 2.2;
+    float L = clamp(dot(raw, vec3(0.299, 0.587, 0.114)), 0.1, 0.9);
+    /* gentle S-curve: mostly quiet sun, subtle modulation */
+    float centered = (L - 0.5) * 2.0;
+    float mag = sign(centered) * pow(abs(centered), 0.5) * 0.7;
 
-    vec3 coolCol = vec3(0.04, 0.06, 0.18);
-    vec3 midCol  = vec3(0.95, 0.35, 0.05);
-    vec3 hotCol  = vec3(1.0, 0.92, 0.35);
-    vec3 plasma = mix(coolCol, midCol, smoothstep(-0.45, 0.15, mag));
-    plasma = mix(plasma, hotCol, smoothstep(0.1, 0.55, mag));
+    /* ---- realistic solar palette (photosphere) ---- */
+    vec3 umbraCol  = vec3(0.35, 0.08, 0.01);   /* sunspot umbra — very dark */
+    vec3 penumbra  = vec3(0.65, 0.28, 0.06);   /* penumbra ring */
+    vec3 quietCol  = vec3(0.95, 0.55, 0.12);   /* quiet sun (deep orange) */
+    vec3 networkCol= vec3(1.0, 0.65, 0.20);    /* chromospheric network */
+    vec3 faculae   = vec3(1.0, 0.70, 0.26);    /* faculae — warm orange-yellow */
 
-    vec2 turbUV = vec2(uM * 6.0 + uTime * 0.02, vM * 8.0 - uTime * 0.015);
-    float turb = fbm(turbUV) * 0.22 + fbm(turbUV * 2.3 + 3.1) * 0.12;
-    plasma += vec3(turb * 0.9, turb * 0.35, turb * 0.08);
+    /* build up color from quiet sun baseline */
+    vec3 plasma = quietCol;
 
+    /* dark features: sunspots (strong negative magnetic field) */
+    float darkStrength = smoothstep(0.12, 0.6, abs(mag)) * step(0.0, -mag);
+    plasma = mix(plasma, penumbra, darkStrength * 0.5);
+    plasma = mix(plasma, umbraCol, smoothstep(0.4, 0.85, abs(mag)) * step(0.0, -mag));
+
+    /* bright features: faculae (positive field, subtle) */
+    plasma = mix(plasma, networkCol, smoothstep(0.0, 0.2, mag) * 0.35);
+    plasma = mix(plasma, faculae, smoothstep(0.2, 0.55, mag) * 0.5);
+
+    /* ---- polar fade: reduce texture influence near poles (bad data / distortion) ---- */
+    float polarFade = smoothstep(1.2, 0.7, abs(lat));
+    plasma = mix(quietCol, plasma, polarFade);
+
+    /* ---- granulation pattern (fine solar cells) ---- */
+    float slowT = uTime * 0.004;
+    vec2 granUV = vec2(uM * 200.0, vM * 150.0);
+    float gran = cellNoise(granUV + slowT * 0.2);
+    float granDetail = cellNoise(granUV * 1.8 + slowT * 0.15);
+    float granPattern = smoothstep(0.0, 0.15, gran) * 0.96 + 0.04;
+    granPattern *= 0.94 + 0.06 * smoothstep(0.0, 0.13, granDetail);
+    plasma *= mix(0.93, 1.0, granPattern);
+
+    /* intergranular lanes — subtle darker boundaries */
+    float lane = 1.0 - smoothstep(0.015, 0.05, gran);
+    plasma *= 1.0 - lane * 0.08;
+
+    /* ---- convective turbulence (dominant procedural surface detail) ---- */
+    vec3 turbP = vec3(uM * 6.0 + slowT, vM * 7.0, slowT * 0.3);
+    float turb = fbm3(turbP) * 0.18;
+    float turb2 = fbm3(turbP * 2.5 + 5.0) * 0.10;
+    float turb3 = fbm3(turbP * 0.5 + 12.0) * 0.08; /* large-scale flow */
+    plasma += vec3(turb * 0.6, turb * 0.25, turb * 0.04);
+    plasma += vec3(turb2 * 0.4, turb2 * 0.2, turb2 * 0.03);
+    /* large-scale warm/cool regions */
+    plasma *= 0.92 + turb3 * 1.5;
+
+    /* ---- supergranulation (large-scale brightness variations) ---- */
+    float superGran = fbm(vec2(uM * 10.0 + slowT * 0.15, vM * 8.0)) * 0.10;
+    plasma *= 0.95 + superGran;
+
+    /* ---- realistic limb darkening (solar physics model) ---- */
+    vec3 viewDir = normalize(-vWorldPos + cameraPosition);
+    float mu_limb = max(dot(n, viewDir), 0.0);
+    /* Quadratic limb darkening: I/I0 = 1 - u*(1-mu) - v*(1-mu)^2 */
+    float u_ld = 0.55, v_ld = 0.20;
+    float limbDark = 1.0 - u_ld * (1.0 - mu_limb) - v_ld * pow(1.0 - mu_limb, 2.0);
+    /* Wavelength-dependent: redder at limb */
+    vec3 limbColor = vec3(
+      1.0 - 0.45 * (1.0 - mu_limb),
+      1.0 - 0.60 * (1.0 - mu_limb),
+      1.0 - 0.78 * (1.0 - mu_limb)
+    );
+    plasma *= limbDark * limbColor;
+
+    /* ---- earth-facing / terminator ---- */
     float mu = cos(lat) * cos(lon - uL0);
-    float earthFacing = smoothstep(-0.08, 0.12, mu);
-    plasma *= mix(0.72, 1.08, earthFacing);
+    float earthFacing = smoothstep(-0.08, 0.15, mu);
+    plasma *= mix(0.85, 1.05, earthFacing);
 
-    float termBand = exp(-pow(mu / 0.055, 2.0));
-    vec3 termGlow = vec3(1.0, 0.72, 0.28) * termBand * 0.95;
-    float softFar = smoothstep(-0.2, 0.25, -mu) * 0.18;
-    plasma *= (1.0 - softFar);
+    float termBand = exp(-pow(mu / 0.06, 2.0));
+    vec3 termGlow = vec3(1.0, 0.72, 0.28) * termBand * 0.6;
 
-    float rim = 1.0 - max(dot(normalize(-vec3(0.0, 0.0, 1.0)), vViewNormal), 0.0);
-    rim = pow(rim, 2.4);
-    plasma += vec3(1.0, 0.4, 0.1) * rim * 0.35;
+    /* ---- rim glow (chromosphere hint) ---- */
+    float rim = 1.0 - mu_limb;
+    float rimGlow = pow(rim, 3.5);
+    vec3 chromoColor = vec3(1.0, 0.25, 0.08);
+    plasma += chromoColor * rimGlow * 0.45;
+
+    /* ---- brightness, contrast and clamp ---- */
+    plasma = pow(plasma, vec3(0.95));
+    plasma *= 1.05;
+    /* prevent any pure white — keep everything solar-toned */
+    plasma = min(plasma, vec3(1.0, 0.88, 0.6));
 
     gl_FragColor = vec4(plasma + termGlow, 1.0);
   }
 `;
 
-/*  Vertical “curtain” streaks (aurora-style) on a small shell at AR     */
-const arCurtainVert = `
+/*  Magnetic loop / plasma glow shader for active regions                */
+const arGlowVert = `
   varying vec2 vUv;
   varying vec3 vN;
+  varying vec3 vPos;
   void main() {
     vUv = uv;
-    vN = normalize(normal);
+    vN = normalize(normalMatrix * normal);
+    vPos = (modelViewMatrix * vec4(position, 1.0)).xyz;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 
-const arCurtainFrag = `
+const arGlowFrag = `
   uniform float uTime;
   uniform vec3 uColor;
   uniform float uIntensity;
+  uniform float uArea;
 
   varying vec2 vUv;
   varying vec3 vN;
+  varying vec3 vPos;
 
   float hash(float x) { return fract(sin(x) * 43758.5453); }
   float n2(vec2 p) {
@@ -181,18 +288,32 @@ const arCurtainFrag = `
   }
 
   void main() {
-    float u = vUv.x;
-    float curtain = 0.0;
-    for (int i = 0; i < 5; i++) {
-      float fi = float(i);
-      float phase = u * 20.0 + uTime * (0.35 + fi * 0.07) + fi * 2.7;
-      curtain += n2(vec2(phase, vUv.y * 4.0 + uTime * 0.1)) * (0.55 - fi * 0.08);
-    }
-    curtain = pow(max(curtain, 0.0), 1.4) * uIntensity;
-    float limb = 0.35 + 0.65 * max(vN.z, 0.0);
-    float a = curtain * limb * 0.75;
-    if (a < 0.02) discard;
-    gl_FragColor = vec4(uColor, a);
+    vec3 viewDir = normalize(-vPos);
+    float facing = max(dot(viewDir, vN), 0.0);
+
+    /* hot-spot radial falloff from center of patch */
+    vec2 centered = vUv - 0.5;
+    float dist = length(centered);
+    float spot = 1.0 - smoothstep(0.0, 0.45, dist);
+    spot = pow(spot, 1.5);
+
+    /* pulsating plasma */
+    float pulse = 0.85 + 0.15 * sin(uTime * 3.0 + dist * 12.0);
+    float flicker = 0.9 + 0.1 * n2(vec2(uTime * 2.0, dist * 8.0));
+
+    /* magnetic field turbulence */
+    float turb = n2(vec2(vUv.x * 15.0 + uTime * 0.5, vUv.y * 15.0 - uTime * 0.3)) * 0.3;
+    turb += n2(vec2(vUv.x * 30.0 - uTime * 0.7, vUv.y * 30.0 + uTime * 0.2)) * 0.15;
+
+    /* hot core (white-yellow) to edge (color) gradient */
+    vec3 hotCore = vec3(1.0, 0.95, 0.8);
+    vec3 col = mix(uColor, hotCore, spot * 0.6);
+    col += vec3(turb * 0.4, turb * 0.2, turb * 0.05);
+
+    float intensity = spot * pulse * flicker * uIntensity * (0.7 + turb);
+    float alpha = intensity * facing * 0.85;
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col * (0.8 + 0.2 * pulse), alpha);
   }
 `;
 
@@ -271,46 +392,115 @@ function GongSynopticSun({ l0Radians }) {
 const coronaVert = `
   varying vec3 vN;
   varying vec3 vPos;
+  varying vec3 vLocalNormal;
+  varying vec3 vLocalPos;
   void main() {
     vN = normalize(normalMatrix * normal);
     vPos = (modelViewMatrix * vec4(position, 1.0)).xyz;
+    vLocalNormal = normalize(normal);
+    vLocalPos = position;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 
 const coronaFrag = `
   uniform float uTime;
+  uniform float uRadius;
+  uniform float uPower;
+  uniform float uOpacity;
+  uniform vec3 uInnerColor;
+  uniform vec3 uOuterColor;
   varying vec3 vN;
   varying vec3 vPos;
+  varying vec3 vLocalNormal;
+  varying vec3 vLocalPos;
+
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float n2(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1,0)), f.x),
+               mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
+  }
+
   void main() {
     vec3 viewDir = normalize(-vPos);
     float rim = 1.0 - max(dot(viewDir, vN), 0.0);
-    rim = pow(rim, 2.0);
-    float flicker = 0.9 + 0.1 * sin(uTime * 2.0 + rim * 8.0);
-    vec3 c = mix(vec3(1.0, 0.35, 0.05), vec3(1.0, 0.85, 0.4), rim);
-    gl_FragColor = vec4(c, rim * 0.5 * flicker);
+    rim = pow(rim, uPower);
+
+    /* streamer structure based on latitude */
+    float lat = asin(clamp(vLocalNormal.y, -1.0, 1.0));
+    float lon = atan(vLocalNormal.x, vLocalNormal.z);
+
+    /* coronal streamers — brighter near equator and at certain longitudes */
+    float streamer = 0.6 + 0.4 * cos(lat * 2.0);
+    streamer *= 0.8 + 0.2 * sin(lon * 4.0 + uTime * 0.1);
+
+    /* turbulent wisps */
+    float wisp = n2(vec2(lon * 3.0 + uTime * 0.08, lat * 5.0 + uTime * 0.05)) * 0.3;
+    wisp += n2(vec2(lon * 8.0 - uTime * 0.12, lat * 6.0)) * 0.15;
+
+    float flicker = 0.92 + 0.08 * sin(uTime * 1.5 + rim * 6.0 + lon * 3.0);
+
+    vec3 c = mix(uInnerColor, uOuterColor, rim);
+    float alpha = rim * uOpacity * flicker * (streamer + wisp);
+    gl_FragColor = vec4(c, alpha);
   }
 `;
 
 function FieryCorona() {
-  const u = useRef({ uTime: { value: 0 } });
-  useFrame(({ clock }) => {
-    u.current.uTime.value = clock.getElapsedTime();
+  const innerU = useRef({
+    uTime: { value: 0 },
+    uRadius: { value: 1.04 },
+    uPower: { value: 2.5 },
+    uOpacity: { value: 0.55 },
+    uInnerColor: { value: new THREE.Color(1.0, 0.4, 0.08) },
+    uOuterColor: { value: new THREE.Color(1.0, 0.75, 0.3) },
   });
+  const midU = useRef({
+    uTime: { value: 0 },
+    uRadius: { value: 1.12 },
+    uPower: { value: 2.0 },
+    uOpacity: { value: 0.3 },
+    uInnerColor: { value: new THREE.Color(1.0, 0.5, 0.12) },
+    uOuterColor: { value: new THREE.Color(1.0, 0.85, 0.45) },
+  });
+  const outerU = useRef({
+    uTime: { value: 0 },
+    uRadius: { value: 1.25 },
+    uPower: { value: 1.6 },
+    uOpacity: { value: 0.12 },
+    uInnerColor: { value: new THREE.Color(1.0, 0.6, 0.2) },
+    uOuterColor: { value: new THREE.Color(1.0, 0.9, 0.6) },
+  });
+
+  useFrame(({ clock }) => {
+    const t = clock.getElapsedTime();
+    innerU.current.uTime.value = t;
+    midU.current.uTime.value = t;
+    outerU.current.uTime.value = t;
+  });
+
+  const coronaLayer = (uniforms, radius, segments) => (
+    <mesh>
+      <sphereGeometry args={[radius, segments, segments]} />
+      <shaderMaterial
+        vertexShader={coronaVert}
+        fragmentShader={coronaFrag}
+        uniforms={uniforms}
+        transparent
+        depthWrite={false}
+        side={THREE.BackSide}
+        blending={THREE.AdditiveBlending}
+      />
+    </mesh>
+  );
+
   return (
     <>
-      <mesh>
-        <sphereGeometry args={[1.06, 48, 48]} />
-        <shaderMaterial
-          vertexShader={coronaVert}
-          fragmentShader={coronaFrag}
-          uniforms={u.current}
-          transparent
-          depthWrite={false}
-          side={THREE.BackSide}
-          blending={THREE.AdditiveBlending}
-        />
-      </mesh>
+      {coronaLayer(innerU.current, 1.04, 64)}
+      {coronaLayer(midU.current, 1.12, 48)}
+      {coronaLayer(outerU.current, 1.25, 32)}
     </>
   );
 }
@@ -319,25 +509,55 @@ function FieryCorona() {
 /*  Active region: core + curtain shell                                 */
 /* ================================================================== */
 
+/* Magnetic loop arc geometry */
+function createLoopGeometry(height, spread, segments) {
+  const points = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const angle = t * Math.PI;
+    const x = Math.cos(angle) * spread;
+    const y = Math.sin(angle) * height;
+    const z = (Math.random() - 0.5) * spread * 0.3;
+    points.push(new THREE.Vector3(x, y, z));
+  }
+  return new THREE.BufferGeometry().setFromPoints(points);
+}
+
 function ActiveRegionOverlay({ region, visible, severityColor }) {
   const group = useRef();
   const dir = useMemo(
     () => carringtonLatLonToDirection(region.latitude, region.carringtonLongitude),
     [region.latitude, region.carringtonLongitude],
   );
-  const pos = useMemo(() => dir.clone().multiplyScalar(1.018), [dir]);
-  const curtainU = useRef({
+  const pos = useMemo(() => dir.clone().multiplyScalar(1.005), [dir]);
+
+  const sizeScale = Math.min(region.area / 300, 1.0);
+  const baseSize = 0.025 + sizeScale * 0.035;
+
+  const glowU = useRef({
     uTime: { value: 0 },
     uColor: { value: severityColor.clone() },
-    uIntensity: { value: 0.85 + Math.min(region.area / 200, 0.5) },
+    uIntensity: { value: 0.7 + sizeScale * 0.5 },
+    uArea: { value: region.area || 0 },
   });
 
+  const loopGeometries = useMemo(() => {
+    const loops = [];
+    const count = region.area > 400 ? 4 : region.area > 150 ? 3 : 2;
+    for (let i = 0; i < count; i++) {
+      const h = 0.03 + Math.random() * 0.04 * (1 + sizeScale);
+      const s = 0.015 + Math.random() * 0.02;
+      loops.push(createLoopGeometry(h, s, 20));
+    }
+    return loops;
+  }, [region.area, sizeScale]);
+
   useEffect(() => {
-    curtainU.current.uColor.value.copy(severityColor);
+    glowU.current.uColor.value.copy(severityColor);
   }, [severityColor]);
 
   useFrame(({ clock }) => {
-    curtainU.current.uTime.value = clock.getElapsedTime();
+    glowU.current.uTime.value = clock.getElapsedTime();
     if (!group.current || !visible) return;
     group.current.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
   });
@@ -346,22 +566,41 @@ function ActiveRegionOverlay({ region, visible, severityColor }) {
 
   return (
     <group ref={group} position={pos}>
-      <mesh position={[0, 0.012, 0]}>
-        <sphereGeometry args={[0.022 + Math.min(region.area / 1200, 0.02), 10, 10]} />
-        <meshBasicMaterial color={severityColor} transparent opacity={0.95} blending={THREE.AdditiveBlending} depthWrite={false} />
-      </mesh>
-      <mesh position={[0, 0.028, 0]}>
-        <sphereGeometry args={[0.055, 12, 8]} />
+      {/* hot spot glow patch */}
+      <mesh position={[0, 0.008, 0]}>
+        <sphereGeometry args={[baseSize, 16, 16]} />
         <shaderMaterial
-          vertexShader={arCurtainVert}
-          fragmentShader={arCurtainFrag}
-          uniforms={curtainU.current}
+          vertexShader={arGlowVert}
+          fragmentShader={arGlowFrag}
+          uniforms={glowU.current}
           transparent
           depthWrite={false}
           blending={THREE.AdditiveBlending}
           side={THREE.DoubleSide}
         />
       </mesh>
+      {/* bright core */}
+      <mesh position={[0, 0.006, 0]}>
+        <sphereGeometry args={[baseSize * 0.25, 8, 8]} />
+        <meshBasicMaterial color={new THREE.Color(1.0, 0.75, 0.4)} transparent opacity={0.35 + sizeScale * 0.15} blending={THREE.AdditiveBlending} depthWrite={false} />
+      </mesh>
+      {/* magnetic loop arcs */}
+      {loopGeometries.map((geom, i) => (
+        <primitive
+          key={i}
+          object={new THREE.Line(
+            geom,
+            new THREE.LineBasicMaterial({
+              color: severityColor,
+              transparent: true,
+              opacity: 0.4 + sizeScale * 0.3,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
+          )}
+          rotation={[0, (i * Math.PI) / loopGeometries.length, 0]}
+        />
+      ))}
     </group>
   );
 }
@@ -370,46 +609,116 @@ function ActiveRegionOverlay({ region, visible, severityColor }) {
 /*  Flare burst — radial points                                         */
 /* ================================================================== */
 
+/* Flare eruption shader */
+const flareVert = `
+  attribute float aLife;
+  attribute float aSpeed;
+  varying float vLife;
+  varying float vDist;
+  uniform float uTime;
+  uniform float uScale;
+
+  void main() {
+    vLife = aLife;
+    vec3 p = position;
+    /* animate particles outward along Y */
+    float t = fract(uTime * aSpeed * 0.3 + aLife);
+    p.y *= 0.3 + t * 1.2;
+    p.xz *= 1.0 - t * 0.3; /* converge as they rise */
+    vDist = t;
+    vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+    gl_PointSize = uScale * (1.0 - t * 0.5) * (300.0 / -mvPos.z);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const flareFrag = `
+  uniform vec3 uColor;
+  varying float vLife;
+  varying float vDist;
+
+  void main() {
+    float d = length(gl_PointCoord - 0.5) * 2.0;
+    if (d > 1.0) discard;
+    float soft = 1.0 - d * d;
+    float fade = 1.0 - vDist;
+    vec3 col = mix(vec3(1.0, 0.95, 0.85), uColor, vDist * 0.7);
+    gl_FragColor = vec4(col, soft * fade * 0.9);
+  }
+`;
+
 function FlareBurstOverlay({ flare, visible, color }) {
   const ref = useRef();
+  const matRef = useRef();
   const dir = useMemo(() => {
     if (flare.latitude == null || flare.carringtonLongitude == null) return null;
     return carringtonLatLonToDirection(flare.latitude, flare.carringtonLongitude);
   }, [flare.latitude, flare.carringtonLongitude]);
-  const base = useMemo(() => (dir ? dir.clone().multiplyScalar(1.02) : null), [dir]);
+  const base = useMemo(() => (dir ? dir.clone().multiplyScalar(1.01) : null), [dir]);
 
-  const positions = useMemo(() => {
-    const arr = new Float32Array(24 * 3);
-    for (let i = 0; i < 24; i++) {
-      const t = i / 24;
-      const ang = t * Math.PI * 2;
-      arr[i * 3] = Math.cos(ang) * 0.04;
-      arr[i * 3 + 1] = t * 0.12;
-      arr[i * 3 + 2] = Math.sin(ang) * 0.04;
+  const cls = String(flare.class || 'C').toUpperCase();
+  const classScale = cls.startsWith('X') ? 1.4 : cls.startsWith('M') ? 1.0 : 0.6;
+
+  const { positions, lifetimes, speeds } = useMemo(() => {
+    const count = cls.startsWith('X') ? 60 : cls.startsWith('M') ? 40 : 24;
+    const pos = new Float32Array(count * 3);
+    const life = new Float32Array(count);
+    const spd = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.3;
+      const rad = Math.random() * 0.02 * classScale;
+      pos[i * 3] = Math.cos(ang) * rad;
+      pos[i * 3 + 1] = Math.random() * 0.08 * classScale;
+      pos[i * 3 + 2] = Math.sin(ang) * rad;
+      life[i] = Math.random();
+      spd[i] = 0.5 + Math.random() * 1.5;
     }
-    return arr;
-  }, []);
+    return { positions: pos, lifetimes: life, speeds: spd };
+  }, [cls, classScale]);
+
+  const uniforms = useRef({
+    uTime: { value: 0 },
+    uScale: { value: 3.0 * classScale },
+    uColor: { value: new THREE.Color(color) },
+  });
 
   useFrame(({ clock }) => {
-    if (!ref.current || !visible || !dir || !base) return;
-    const t = clock.getElapsedTime();
+    if (!ref.current || !visible || !dir) return;
+    uniforms.current.uTime.value = clock.getElapsedTime();
     ref.current.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    const s = 1 + 0.35 * Math.sin(t * 5);
-    ref.current.scale.setScalar(s);
   });
 
   if (!visible || !dir || !base) return null;
 
-  const cls = String(flare.class || 'C').toUpperCase();
-  const pulse = cls.startsWith('X') ? 1.2 : cls.startsWith('M') ? 0.9 : 0.55;
-
   return (
     <group ref={ref} position={base}>
+      {/* bright flash at base */}
+      <mesh>
+        <sphereGeometry args={[0.015 * classScale, 8, 8]} />
+        <meshBasicMaterial
+          color={new THREE.Color(1, 0.9, 0.7)}
+          transparent
+          opacity={0.6}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+        />
+      </mesh>
+      {/* eruption particles */}
       <points>
         <bufferGeometry>
-          <bufferAttribute attach="attributes-position" count={24} array={positions} itemSize={3} />
+          <bufferAttribute attach="attributes-position" count={positions.length / 3} array={positions} itemSize={3} />
+          <bufferAttribute attach="attributes-aLife" count={lifetimes.length} array={lifetimes} itemSize={1} />
+          <bufferAttribute attach="attributes-aSpeed" count={speeds.length} array={speeds} itemSize={1} />
         </bufferGeometry>
-        <pointsMaterial color={color} size={0.028 * pulse} transparent opacity={0.85} blending={THREE.AdditiveBlending} depthWrite={false} sizeAttenuation />
+        <shaderMaterial
+          ref={matRef}
+          vertexShader={flareVert}
+          fragmentShader={flareFrag}
+          uniforms={uniforms.current}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
       </points>
     </group>
   );
@@ -419,31 +728,132 @@ function FlareBurstOverlay({ flare, visible, color }) {
 /*  CME cone                                                            */
 /* ================================================================== */
 
+/* CME expanding plasma shell shader */
+const cmeVert = `
+  varying vec3 vN;
+  varying vec3 vPos;
+  varying vec2 vUv;
+  void main() {
+    vN = normalize(normalMatrix * normal);
+    vPos = (modelViewMatrix * vec4(position, 1.0)).xyz;
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const cmeFrag = `
+  uniform float uTime;
+  uniform vec3 uColor;
+  uniform float uSpeed;
+  varying vec3 vN;
+  varying vec3 vPos;
+  varying vec2 vUv;
+
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float n2(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1,0)), f.x),
+               mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
+  }
+
+  void main() {
+    vec3 viewDir = normalize(-vPos);
+    float facing = max(dot(viewDir, vN), 0.0);
+
+    /* shell edge glow — brighter at edges (Fresnel) */
+    float rim = 1.0 - facing;
+    rim = pow(rim, 1.5);
+
+    /* plasma turbulence on the shell */
+    float speedNorm = uSpeed / 1500.0;
+    float turbSpeed = 0.3 + speedNorm * 0.5;
+    float turb = n2(vec2(vUv.x * 12.0 + uTime * turbSpeed, vUv.y * 8.0 - uTime * turbSpeed * 0.7)) * 0.5;
+    turb += n2(vec2(vUv.x * 25.0 - uTime * turbSpeed * 1.3, vUv.y * 18.0)) * 0.25;
+
+    /* expanding pulse */
+    float pulse = 0.85 + 0.15 * sin(uTime * 2.0 + vUv.y * 6.0);
+
+    /* leading edge brightness */
+    float leading = smoothstep(0.3, 0.9, vUv.y);
+
+    vec3 col = mix(uColor, vec3(1.0, 0.95, 0.85), rim * 0.4);
+    col += vec3(turb * 0.3, turb * 0.15, turb * 0.05);
+
+    float alpha = (rim * 0.5 + turb * 0.3 + leading * 0.15) * pulse * 0.55;
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
 function CmeConeOverlay({ cme, visible, color }) {
   const ref = useRef();
   const dir = useMemo(() => {
     if (cme.latitude == null || cme.carringtonLongitude == null) return null;
     return carringtonLatLonToDirection(cme.latitude, cme.carringtonLongitude);
   }, [cme.latitude, cme.carringtonLongitude]);
-  const pos = useMemo(() => (dir ? dir.clone().multiplyScalar(1.01) : null), [dir]);
+  const pos = useMemo(() => (dir ? dir.clone().multiplyScalar(1.02) : null), [dir]);
 
-  const h = 0.32 + Math.min((cme.speed || 400) / 2500, 0.2);
-  const r = 0.06 + Math.min((cme.halfAngle || 30) / 400, 0.05);
+  const speed = cme.speed || 400;
+  const h = 0.35 + Math.min(speed / 2000, 0.3);
+  const r = 0.08 + Math.min((cme.halfAngle || 30) / 300, 0.07);
+
+  const uniforms = useRef({
+    uTime: { value: 0 },
+    uColor: { value: color instanceof THREE.Color ? color.clone() : new THREE.Color(color) },
+    uSpeed: { value: speed },
+  });
 
   useFrame(({ clock }) => {
     if (!ref.current || !visible || !dir) return;
+    uniforms.current.uTime.value = clock.getElapsedTime();
     ref.current.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
-    const wobble = 1 + 0.03 * Math.sin(clock.getElapsedTime() * 1.5);
-    ref.current.scale.set(wobble, wobble, wobble);
+    const t = clock.getElapsedTime();
+    const breathe = 1 + 0.04 * Math.sin(t * 1.2) + 0.02 * Math.sin(t * 2.7);
+    ref.current.scale.set(breathe, breathe, breathe);
   });
 
   if (!visible || !dir || !pos) return null;
 
   return (
-    <mesh ref={ref} position={pos}>
-      <coneGeometry args={[r, h, 10, 1, true]} />
-      <meshBasicMaterial color={color} transparent opacity={0.22} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} />
-    </mesh>
+    <group ref={ref} position={pos}>
+      {/* main plasma shell cone */}
+      <mesh>
+        <coneGeometry args={[r, h, 16, 1, true]} />
+        <shaderMaterial
+          vertexShader={cmeVert}
+          fragmentShader={cmeFrag}
+          uniforms={uniforms.current}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+      {/* inner brighter core */}
+      <mesh>
+        <coneGeometry args={[r * 0.5, h * 0.7, 10, 1, true]} />
+        <meshBasicMaterial
+          color={new THREE.Color(1.0, 0.9, 0.6)}
+          transparent
+          opacity={0.12}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+      {/* base glow */}
+      <mesh position={[0, -h * 0.02, 0]}>
+        <sphereGeometry args={[r * 0.6, 8, 8]} />
+        <meshBasicMaterial
+          color={color instanceof THREE.Color ? color : new THREE.Color(color)}
+          transparent
+          opacity={0.25}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+        />
+      </mesh>
+    </group>
   );
 }
 
@@ -482,10 +892,10 @@ function SunScene({
     const map = new Map();
     for (const r of regions) {
       const a = r.area || 0;
-      let c = new THREE.Color('#44ccff');
-      if (a > 700) c = new THREE.Color('#ff4422');
-      else if (a > 400) c = new THREE.Color('#ff8822');
-      else if (a > 150) c = new THREE.Color('#ffcc44');
+      let c = new THREE.Color('#ff9944');       /* small: warm orange */
+      if (a > 700) c = new THREE.Color('#ff2200');  /* very large: intense red */
+      else if (a > 400) c = new THREE.Color('#ff5500'); /* large: deep orange-red */
+      else if (a > 150) c = new THREE.Color('#ffaa22'); /* medium: bright orange */
       map.set(r.id, c);
     }
     return map;
