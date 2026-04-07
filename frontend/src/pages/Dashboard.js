@@ -138,7 +138,8 @@ const Dashboard = () => {
 
   const liveImageSections = useMemo(
     () => buildLiveImageSections(API_BASE_URL),
-    [API_BASE_URL],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   );
 
   const imageUrlWithBust = useCallback((src) => {
