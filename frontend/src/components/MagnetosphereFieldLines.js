@@ -323,11 +323,11 @@ export default function MagnetosphereFieldLines({
     return buildMagnetopauseBoundary(fR_mp, fAlpha, dir);
   }, [stormForecast, R_mp, dir]);
 
-  // Uniforms — created once, updated per-frame
+  // Uniforms — created once, mutated per-frame via useFrame (Three.js pattern)
   const fieldUniforms = useMemo(() => ({
     uTime:   { value: 0 },
-    uKpNorm: { value: Math.min(kIndex / 9, 1) },
-  }), []); // eslint-disable-line react-hooks/exhaustive-deps
+    uKpNorm: { value: 0 },
+  }), []);
 
   const curBoundUniforms = useMemo(() => ({
     uTime: { value: 0 },

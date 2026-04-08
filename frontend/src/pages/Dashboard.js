@@ -12,8 +12,7 @@ import {
 } from 'recharts';
 import { useSettings } from '../context/SettingsContext';
 import { useChartTheme } from '../context/ThemeContext';
-
-const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5001/api';
+import { API_BASE_URL } from '../config';
 
 const SWPC_IMG_BASE = 'https://services.swpc.noaa.gov/images/animations';
 
@@ -138,8 +137,7 @@ const Dashboard = () => {
 
   const liveImageSections = useMemo(
     () => buildLiveImageSections(API_BASE_URL),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+    [API_BASE_URL],
   );
 
   const imageUrlWithBust = useCallback((src) => {
@@ -701,8 +699,8 @@ const Dashboard = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100 dark:divide-white/[0.04]">
-                {currentData.solarFlares.map((flare, index) => (
-                  <tr key={index} className="hover:bg-zinc-50 dark:hover:bg-white/[0.02] transition-colors">
+                {currentData.solarFlares.map((flare) => (
+                  <tr key={`${flare.class}-${flare.peakTime}-${flare.activeRegion}`} className="hover:bg-zinc-50 dark:hover:bg-white/[0.02] transition-colors">
                     <td className="whitespace-nowrap px-4 py-3 text-sm font-mono font-medium text-zinc-900 dark:text-white">
                       {flare.class}
                     </td>

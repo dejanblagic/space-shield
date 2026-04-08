@@ -4,8 +4,7 @@ import { OrbitControls, Stars } from '@react-three/drei';
 import * as THREE from 'three';
 import axios from 'axios';
 import MagnetosphereFieldLines, { magnetopauseStandoff } from '../components/MagnetosphereFieldLines';
-
-const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5001/api';
+import { API_BASE_URL } from '../config';
 
 function dayOfYearUTC(date) {
   const y = date.getUTCFullYear();

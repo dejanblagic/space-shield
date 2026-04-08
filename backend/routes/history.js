@@ -7,12 +7,16 @@ const router = express.Router();
  */
 router.get('/', async (req, res) => {
   try {
-    const limit = parseInt(req.query.limit) || 100;
-    const page = parseInt(req.query.page) || 1;
+    const limit = Math.min(Math.max(parseInt(req.query.limit) || 100, 1), 500);
+    const page = Math.max(parseInt(req.query.page) || 1, 1);
     const skip = (page - 1) * limit;
-    
+
     const startDate = req.query.startDate ? new Date(req.query.startDate) : null;
     const endDate = req.query.endDate ? new Date(req.query.endDate) : null;
+
+    if ((startDate && isNaN(startDate.getTime())) || (endDate && isNaN(endDate.getTime()))) {
+      return res.status(400).json({ error: 'Invalid date format. Use ISO 8601 (e.g. 2025-01-01).' });
+    }
 
     const query = {};
     if (startDate || endDate) {
@@ -51,6 +55,10 @@ router.get('/stats', async (req, res) => {
   try {
     const startDate = req.query.startDate ? new Date(req.query.startDate) : new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const endDate = req.query.endDate ? new Date(req.query.endDate) : new Date();
+
+    if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
+      return res.status(400).json({ error: 'Invalid date format. Use ISO 8601 (e.g. 2025-01-01).' });
+    }
 
     const data = await SpaceWeatherData.find({
       timestamp: { $gte: startDate, $lte: endDate },

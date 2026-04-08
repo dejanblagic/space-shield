@@ -8,8 +8,8 @@ const router = express.Router();
  */
 router.get('/', async (req, res) => {
   try {
-    const limit = parseInt(req.query.limit) || 50;
-    const page = parseInt(req.query.page) || 1;
+    const limit = Math.min(Math.max(parseInt(req.query.limit) || 50, 1), 200);
+    const page = Math.max(parseInt(req.query.page) || 1, 1);
     const skip = (page - 1) * limit;
 
     const alerts = await AlertLog.find()

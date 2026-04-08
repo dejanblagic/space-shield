@@ -1,7 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
-
-const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5001/api';
+import { API_BASE_URL } from '../config';
 
 const SEVERITY_STYLES = {
   Danger: 'border-l-red-500 bg-red-50 dark:bg-red-500/5',
@@ -20,12 +19,7 @@ const Alerts = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    fetchAlerts();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page]);
-
-  const fetchAlerts = async () => {
+  const fetchAlerts = useCallback(async () => {
     try {
       setLoading(true);
       const response = await axios.get(`${API_BASE_URL}/alerts?page=${page}&limit=50`);
@@ -38,7 +32,11 @@ const Alerts = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [page]);
+
+  useEffect(() => {
+    fetchAlerts();
+  }, [fetchAlerts]);
 
   const handleAcknowledge = async (alertId) => {
     try {

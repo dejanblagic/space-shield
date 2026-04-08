@@ -1,7 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
-
-const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5001/api';
+import { API_BASE_URL } from '../config';
 
 const RISK_BADGE = {
   Danger: 'border-red-300 bg-red-100 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-400',
@@ -16,12 +15,7 @@ const History = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    fetchHistory();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page]);
-
-  const fetchHistory = async () => {
+  const fetchHistory = useCallback(async () => {
     try {
       setLoading(true);
       const response = await axios.get(`${API_BASE_URL}/history?page=${page}&limit=50`);
@@ -34,7 +28,11 @@ const History = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [page]);
+
+  useEffect(() => {
+    fetchHistory();
+  }, [fetchHistory]);
 
   const paginationBtn =
     'rounded px-3 py-1.5 text-xs font-medium uppercase tracking-wider text-zinc-500 border border-zinc-200 hover:text-zinc-900 hover:border-zinc-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors dark:text-zinc-400 dark:border-white/[0.08] dark:hover:text-white dark:hover:border-white/[0.15]';

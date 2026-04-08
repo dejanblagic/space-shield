@@ -1,6 +1,9 @@
 const express = require('express');
 const axios = require('axios');
 const sharp = require('sharp');
+
+// 10 MB — reject upstream images larger than this to prevent memory exhaustion
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const SpaceWeatherData = require('../models/SpaceWeatherData');
 const {
   fetchGoesXraySeries,
@@ -130,7 +133,7 @@ router.get('/current', async (req, res) => {
  */
 router.get('/recent', async (req, res) => {
   try {
-    const hours = parseInt(req.query.hours) || 24;
+    const hours = Math.min(Math.max(parseInt(req.query.hours) || 24, 1), 168);
     const cutoffTime = new Date(Date.now() - hours * 60 * 60 * 1000);
 
     const recentData = await SpaceWeatherData.find({
@@ -164,7 +167,7 @@ router.get('/goes-xray', async (req, res) => {
     });
   } catch (error) {
     console.error('GOES X-ray proxy error:', error);
-    res.status(502).json({ error: 'Unable to load GOES X-ray data', detail: error.message });
+    res.status(502).json({ error: 'Unable to load GOES X-ray data' });
   }
 });
 
@@ -183,7 +186,7 @@ router.get('/goes-protons', async (req, res) => {
     });
   } catch (error) {
     console.error('GOES proton proxy error:', error);
-    res.status(502).json({ error: 'Unable to load GOES proton data', detail: error.message });
+    res.status(502).json({ error: 'Unable to load GOES proton data' });
   }
 });
 
@@ -206,7 +209,7 @@ router.get('/aurora-ovation', async (req, res) => {
     console.error('OVATION aurora proxy error:', err.message);
     // Return stale cache rather than a hard error if we have it
     if (ovationCache.data) return res.json(ovationCache.data);
-    res.status(502).json({ error: 'OVATION data unavailable', detail: err.message });
+    res.status(502).json({ error: 'OVATION data unavailable' });
   }
 });
 
@@ -231,6 +234,7 @@ router.get('/sdo-latest', async (req, res) => {
     const response = await axios.get(url, {
       responseType: 'arraybuffer',
       timeout: 15000,
+      maxContentLength: MAX_IMAGE_BYTES,
     });
     const buf = Buffer.from(response.data);
     sdoImageCache.set(wavelength, { buf, t: now });
@@ -243,7 +247,7 @@ router.get('/sdo-latest', async (req, res) => {
       res.set('Content-Type', 'image/jpeg');
       return res.send(cached.buf);
     }
-    res.status(502).json({ error: 'SDO image unavailable', detail: err.message });
+    res.status(502).json({ error: 'SDO image unavailable' });
   }
 });
 
@@ -322,7 +326,7 @@ if (SUN_API_ENABLED) {
     } catch (err) {
       console.error('Solar regions proxy error:', err.message);
       if (solarRegionsCache.data) return res.json(solarRegionsCache.data);
-      res.status(502).json({ error: 'Solar regions data unavailable', detail: err.message });
+      res.status(502).json({ error: 'Solar regions data unavailable' });
     }
   });
 
@@ -361,7 +365,7 @@ if (SUN_API_ENABLED) {
     } catch (err) {
       console.error('DONKI CME proxy error:', err.message);
       if (donkiCmeCache.data) return res.json(donkiCmeCache.data);
-      res.status(502).json({ error: 'DONKI CME data unavailable', detail: err.message });
+      res.status(502).json({ error: 'DONKI CME data unavailable' });
     }
   });
 }
@@ -422,7 +426,7 @@ router.get('/gong-synoptic', async (req, res) => {
   }
   try {
     const url = await resolveLatestGongSynopticUrl();
-    const response = await axios.get(url, { responseType: 'arraybuffer', timeout: 25000 });
+    const response = await axios.get(url, { responseType: 'arraybuffer', timeout: 25000, maxContentLength: MAX_IMAGE_BYTES });
     const rawBuf = Buffer.from(response.data);
     const buf = await cleanGongMagnetogram(rawBuf);
     gongSynopticCache = { buf, t: now, sourceUrl: url };
@@ -437,7 +441,7 @@ router.get('/gong-synoptic', async (req, res) => {
       res.set('X-GONG-Source-URL', gongSynopticCache.sourceUrl || '');
       return res.send(gongSynopticCache.buf);
     }
-    res.status(502).json({ error: 'GONG synoptic map unavailable', detail: err.message });
+    res.status(502).json({ error: 'GONG synoptic map unavailable' });
   }
 });
 
@@ -491,7 +495,7 @@ router.get('/kp-forecast', async (req, res) => {
   } catch (err) {
     console.error('Kp forecast proxy error:', err.message);
     if (kpForecastCache.data) return res.json(kpForecastCache.data);
-    res.status(502).json({ error: 'Kp forecast unavailable', detail: err.message });
+    res.status(502).json({ error: 'Kp forecast unavailable' });
   }
 });
 
@@ -510,6 +514,7 @@ router.get('/farside-composite', async (req, res) => {
     const response = await axios.get(JSOC_FARSIDE_COMPOSITE, {
       responseType: 'arraybuffer',
       timeout: 20000,
+      maxContentLength: MAX_IMAGE_BYTES,
     });
     const buf = Buffer.from(response.data);
     farsideCompositeCache = { buf, t: now };
@@ -522,7 +527,7 @@ router.get('/farside-composite', async (req, res) => {
       res.set('Content-Type', 'image/png');
       return res.send(farsideCompositeCache.buf);
     }
-    res.status(502).json({ error: 'Farside composite unavailable', detail: err.message });
+    res.status(502).json({ error: 'Farside composite unavailable' });
   }
 });
 
@@ -546,7 +551,7 @@ router.get('/farside-regions', async (req, res) => {
     if (farsideArCache.data) {
       return res.json({ regions: farsideArCache.data, source: 'Stanford JSOC / HMI (stale)' });
     }
-    res.status(502).json({ error: 'Farside regions unavailable', detail: err.message });
+    res.status(502).json({ error: 'Farside regions unavailable' });
   }
 });
 
@@ -559,7 +564,7 @@ router.post('/sync', async (req, res) => {
     res.json({ ok: true, timestamp: new Date().toISOString() });
   } catch (error) {
     console.error('Sync error:', error);
-    res.status(500).json({ error: 'Sync failed', detail: error.message });
+    res.status(500).json({ error: 'Sync failed' });
   }
 });
 
