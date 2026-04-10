@@ -137,7 +137,7 @@ const Dashboard = () => {
 
   const liveImageSections = useMemo(
     () => buildLiveImageSections(API_BASE_URL),
-    [API_BASE_URL],
+    [],
   );
 
   const imageUrlWithBust = useCallback((src) => {
