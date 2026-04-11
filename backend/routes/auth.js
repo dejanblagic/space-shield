@@ -6,7 +6,7 @@ const { authenticate } = require('../middleware/auth');
 const router = express.Router();
 
 /**
- * Register new user
+ * Register new user 
  */
 router.post('/register', async (req, res) => {
   try {
