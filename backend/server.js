@@ -52,17 +52,45 @@ const apiLimiter = rateLimit({
 });
 app.use('/api/', apiLimiter);
 
-mongoose.connect(sanitizeMongoUri(process.env.MONGODB_URI) || 'mongodb://localhost:27017/space-weather')
-  .then(() => console.log('MongoDB connected'))
-  .catch(err => console.error('MongoDB connection error:', err));
+// Cache the connection promise so cold-starts don't race with requests
+let cachedConnection = null;
+async function connectToDatabase() {
+  if (cachedConnection && mongoose.connection.readyState === 1) {
+    return cachedConnection;
+  }
+  cachedConnection = mongoose.connect(
+    sanitizeMongoUri(process.env.MONGODB_URI) || 'mongodb://localhost:27017/space-weather',
+    { serverSelectionTimeoutMS: 15000 }
+  );
+  await cachedConnection;
+  console.log('MongoDB connected');
+  return cachedConnection;
+}
+
+// Ensure DB is connected before any route handler runs
+app.use(async (req, res, next) => {
+  try {
+    await connectToDatabase();
+    next();
+  } catch (err) {
+    console.error('MongoDB connection error:', err.message);
+    res.status(503).json({ error: 'Database unavailable. Please try again shortly.' });
+  }
+});
 
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/alerts', require('./routes/alerts'));
 app.use('/api/history', require('./routes/history'));
 
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+app.get('/api/health', async (req, res) => {
+  const dbState = mongoose.connection.readyState;
+  const states = { 0: 'disconnected', 1: 'connected', 2: 'connecting', 3: 'disconnecting' };
+  res.json({
+    status: dbState === 1 ? 'ok' : 'degraded',
+    db: states[dbState] || 'unknown',
+    timestamp: new Date().toISOString(),
+  });
 });
 
 if (process.env.NODE_ENV !== 'production') {
