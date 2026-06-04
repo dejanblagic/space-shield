@@ -4,10 +4,7 @@ import ThemeToggle from './ThemeToggle';
 
 const NAV_LINKS = [
   { to: '/', label: 'Globe' },
-  { to: '/dashboard', label: 'Dashboard' },
-  { to: '/history', label: 'History' },
-  { to: '/alerts', label: 'Alerts' },
-  { to: '/settings', label: 'Settings' },
+  { to: '/observations', label: 'Observations' },
 ];
 
 const Navbar = () => {
@@ -34,7 +31,19 @@ const Navbar = () => {
               ))}
             </div>
           </div>
-          <div className="flex items-center">
+          <div className="flex items-center gap-3">
+            <Link
+              to="/premium"
+              className="rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-cyan-600 text-white hover:bg-cyan-500 transition-colors dark:bg-accent dark:hover:bg-accent-light"
+            >
+              Go Premium
+            </Link>
+            <Link
+              to="/enterprise"
+              className="rounded px-3 py-1.5 text-xs font-medium uppercase tracking-wider text-zinc-500 border border-zinc-200 hover:text-zinc-900 hover:border-zinc-400 transition-colors dark:border-white/[0.08] dark:text-zinc-400 dark:hover:text-white dark:hover:border-white/[0.2]"
+            >
+              Enterprise
+            </Link>
             <ThemeToggle />
           </div>
         </div>

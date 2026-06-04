@@ -4,11 +4,10 @@ import { SettingsProvider } from './context/SettingsContext';
 import { ThemeProvider } from './context/ThemeContext';
 import Navbar from './components/Navbar';
 
-const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Observations = lazy(() => import('./pages/Dashboard'));
 const Globe = lazy(() => import('./pages/Globe'));
-const History = lazy(() => import('./pages/History'));
-const Alerts = lazy(() => import('./pages/Alerts'));
-const Settings = lazy(() => import('./pages/Settings'));
+const Premium = lazy(() => import('./pages/Premium'));
+const Enterprise = lazy(() => import('./pages/Enterprise'));
 
 const PageFallback = () => (
   <div className="flex min-h-screen items-center justify-center">
@@ -26,11 +25,10 @@ function App() {
             <Suspense fallback={<PageFallback />}>
               <Routes>
                 <Route path="/" element={<Globe />} />
-                <Route path="/dashboard" element={<Dashboard />} />
+                <Route path="/observations" element={<Observations />} />
                 <Route path="/globe" element={<Navigate to="/" replace />} />
-                <Route path="/history" element={<History />} />
-                <Route path="/alerts" element={<Alerts />} />
-                <Route path="/settings" element={<Settings />} />
+                <Route path="/premium" element={<Premium />} />
+                <Route path="/enterprise" element={<Enterprise />} />
               </Routes>
             </Suspense>
           </div>
