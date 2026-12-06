@@ -1,4 +1,4 @@
-# Sunshell (Space Shield)
+# Space Shield
 
 Open-source space weather dashboard: 3D Earth globe with aurora and magnetosphere, NOAA live imagery, GOES flux charts, and historical event log.
 

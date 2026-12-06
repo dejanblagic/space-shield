@@ -10,7 +10,7 @@ export default function HudTopBar({ data, liveTime, magnetopauseDistance, stormF
   return (
     <div className="absolute top-0 left-0 right-0 z-10 pointer-events-none">
       {/* Ticker bar */}
-      <div className="flex items-center justify-between px-4 py-2 bg-black/60 backdrop-blur-md border-b border-white/[0.06]">
+      <div className="flex items-center justify-between px-4 py-2 bg-black/60 backdrop-blur-md border-b border-white/[0.07]">
         <div className="flex items-center gap-6">
           <div className={`flex items-center gap-2 px-3 py-1 rounded border ${borderColor[riskStatus]} bg-black/40`}>
             <span className={`text-xs font-bold uppercase tracking-wider ${textColor[riskStatus]}`}>
@@ -22,13 +22,13 @@ export default function HudTopBar({ data, liveTime, magnetopauseDistance, stormF
             <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-400">Live Tracking</span>
           </div>
         </div>
-        <div className="text-[10px] font-mono text-zinc-500">
+        <div className="text-[10px] font-mono text-zinc-400">
           {liveTime}
         </div>
       </div>
 
       {/* Stock-ticker-style data bar */}
-      <div className="flex items-center gap-6 px-4 py-1.5 bg-black/40 border-b border-white/[0.04] overflow-x-auto">
+      <div className="flex items-center gap-6 px-4 py-1.5 bg-black/40 border-b border-white/[0.05] overflow-x-auto">
         {data && (
           <>
             <TickerItem

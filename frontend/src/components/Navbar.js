@@ -9,7 +9,7 @@ const NAV_LINKS = [
 ];
 
 const linkClass =
-  'px-3 py-1.5 rounded text-xs font-medium uppercase tracking-wider text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors dark:hover:text-white dark:hover:bg-white/[0.04]';
+  'px-3 py-1.5 rounded text-xs font-medium uppercase tracking-wider text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 transition-colors dark:text-zinc-400 dark:hover:text-white dark:hover:bg-white/[0.05]';
 
 const Navbar = () => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -24,7 +24,7 @@ const Navbar = () => {
               className="text-sm font-bold uppercase tracking-[0.25em] text-zinc-900 dark:text-white"
               onClick={() => setMenuOpen(false)}
             >
-              Sunshell
+              Space Shield
             </Link>
             <div className="hidden sm:flex sm:space-x-1">
               {NAV_LINKS.map((item) => (
