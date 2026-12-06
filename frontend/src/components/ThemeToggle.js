@@ -2,7 +2,7 @@ import React from 'react';
 import { useTheme } from '../context/ThemeContext';
 
 const ThemeToggle = ({ className = '', floating = false }) => {
-  const { themeMode, resolvedTheme, setThemeMode, setToSystem } = useTheme();
+  const { resolvedTheme, setThemeMode } = useTheme();
 
   const toggle = () => {
     setThemeMode(resolvedTheme === 'dark' ? 'light' : 'dark');
@@ -26,15 +26,6 @@ const ThemeToggle = ({ className = '', floating = false }) => {
       >
         {resolvedTheme === 'dark' ? '☀' : '☾'}
       </button>
-      {themeMode !== 'system' && (
-        <button
-          type="button"
-          onClick={setToSystem}
-          className="text-[10px] font-medium text-zinc-400 uppercase tracking-wider hover:text-zinc-700 transition-colors dark:text-zinc-600 dark:hover:text-zinc-400"
-        >
-          Auto
-        </button>
-      )}
     </div>
   );
 };

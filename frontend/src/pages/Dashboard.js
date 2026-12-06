@@ -1,11 +1,10 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import axios from 'axios';
 import { useChartTheme } from '../context/ThemeContext';
 import { API_BASE_URL } from '../config';
-import { buildImageSections, SOLAR_WIND_PREDICTION, AURORA_SECTIONS } from '../observations/catalog';
+import { buildLiveImageSections } from '../observations/catalog';
 import { sortByTimeMs } from '../observations/styles';
-import ImageSection from '../observations/ImageSection';
-import ImageCard from '../observations/ImageCard';
+import LiveObservationsGrid from '../observations/LiveObservationsGrid';
+import SectionLeadIn from '../observations/SectionLeadIn';
 import ImageLightbox from '../observations/ImageLightbox';
 import ObservationsChartsRail from '../observations/ObservationsChartsRail';
 import SolarFlaresTable from '../observations/SolarFlaresTable';
@@ -25,7 +24,8 @@ const Dashboard = () => {
     goesLoading,
   } = useObservationsData();
 
-  const imageSections = useMemo(() => buildImageSections(API_BASE_URL), []);
+  const liveImageSections = useMemo(() => buildLiveImageSections(API_BASE_URL), []);
+  const firstImageSection = liveImageSections[0];
 
   const imageUrlWithBust = useCallback(
     (src) => {
@@ -110,47 +110,36 @@ const Dashboard = () => {
         </h1>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {imageSections.map((section) => (
-              <ImageSection
-                key={section.id}
-                section={section}
-                imageUrlWithBust={imageUrlWithBust}
-                onLightbox={setImageLightbox}
-              />
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            <ImageCard
-              section={SOLAR_WIND_PREDICTION}
-              imageUrlWithBust={imageUrlWithBust}
-              onLightbox={setImageLightbox}
-            />
-            {AURORA_SECTIONS.map((section) => (
-              <ImageCard
-                key={section.id}
-                section={section}
-                imageUrlWithBust={imageUrlWithBust}
-                onLightbox={setImageLightbox}
-              />
-            ))}
-          </div>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 lg:gap-8 lg:items-start">
+        <div className="order-2 lg:order-none lg:col-span-2">
+          <LiveObservationsGrid
+            sections={liveImageSections}
+            imageUrlWithBust={imageUrlWithBust}
+            onLightbox={setImageLightbox}
+          />
         </div>
 
-        <ObservationsChartsRail
-          currentData={currentData}
-          chartPoints={chartPoints}
-          goesProton={goesProton}
-          goesXray={goesXray}
-          goesLoading={goesLoading}
-          chartTheme={chartTheme}
-          chartTooltipProps={chartTooltipProps}
-          timeTick={timeTick}
-          tooltipTimeLabel={tooltipTimeLabel}
-        />
+        <div className="order-1 lg:order-none lg:col-span-1 lg:sticky lg:top-[3.75rem]">
+          {firstImageSection && (
+            <SectionLeadIn
+              title={firstImageSection.title}
+              blurb={firstImageSection.blurb}
+              className="mb-0 hidden lg:invisible lg:pointer-events-none lg:select-none lg:block"
+              aria-hidden
+            />
+          )}
+          <ObservationsChartsRail
+            currentData={currentData}
+            chartPoints={chartPoints}
+            goesProton={goesProton}
+            goesXray={goesXray}
+            goesLoading={goesLoading}
+            chartTheme={chartTheme}
+            chartTooltipProps={chartTooltipProps}
+            timeTick={timeTick}
+            tooltipTimeLabel={tooltipTimeLabel}
+          />
+        </div>
       </div>
 
       <SolarFlaresTable flares={currentData?.solarFlares} />
@@ -161,7 +150,7 @@ const Dashboard = () => {
         onClose={() => setImageLightbox(null)}
       />
 
-      <footer className="mt-10 border-t border-zinc-200 dark:border-white/[0.06] pt-6 text-[10px] text-zinc-400 dark:text-zinc-600 uppercase tracking-wider">
+      <footer className="mt-10 border-t border-zinc-200 dark:border-white/[0.06] pt-6 text-[10px] text-zinc-400 dark:text-zinc-500 uppercase tracking-wider">
         Data:{' '}
         <a
           href="https://www.swpc.noaa.gov/"

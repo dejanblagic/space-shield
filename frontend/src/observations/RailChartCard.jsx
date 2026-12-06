@@ -11,7 +11,7 @@ import {
 } from 'recharts';
 import Icon from './Icon';
 import InfoCaption from './InfoCaption';
-import { SECTION_TITLE } from './styles';
+import { OBS_CARD_SHELL, SECTION_TITLE } from './styles';
 
 export default function RailChartCard({
   title,
@@ -34,9 +34,11 @@ export default function RailChartCard({
 }) {
   const colorFor = typeof barColor === 'function' ? barColor : () => barColor;
   return (
-    <div className="rounded-md border border-zinc-200 bg-white dark:border-white/[0.06] dark:bg-[#050505]">
-      <h3 className={`${SECTION_TITLE} px-4 pt-4`}>{title}</h3>
-      <div className="px-4 pb-4">
+    <div className={OBS_CARD_SHELL}>
+      <div className="border-b border-zinc-100 px-3 py-2 dark:border-white/[0.05]">
+        <h3 className={`${SECTION_TITLE} mb-0`}>{title}</h3>
+      </div>
+      <div className="px-3 pb-3 pt-2">
         <div className="mb-3 flex items-center gap-2">
           <span className="text-zinc-400 dark:text-zinc-500"><Icon name={icon} /></span>
           {value != null ? (

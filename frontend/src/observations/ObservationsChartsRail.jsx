@@ -24,7 +24,7 @@ export default function ObservationsChartsRail({
   const latestXrayFlux = goesXray[goesXray.length - 1]?.flux;
 
   return (
-    <div className="space-y-6 lg:col-span-1">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
       <RailChartCard
         title="Planetary K index"
         icon="bolt"

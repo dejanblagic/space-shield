@@ -1,4 +1,5 @@
 import React from 'react';
+import { SECTION_TITLE } from './styles';
 
 const card =
   'rounded-md border border-zinc-200 bg-white p-5 dark:border-white/[0.06] dark:bg-[#050505]';
@@ -8,7 +9,7 @@ export default function SolarFlaresTable({ flares }) {
 
   return (
     <div className={`${card} mt-8`}>
-      <h3 className="mb-4 text-xs font-bold uppercase tracking-wider text-zinc-900 dark:text-white">
+      <h3 className={`mb-4 ${SECTION_TITLE}`}>
         Recent Solar Flares
       </h3>
       <div className="overflow-x-auto">

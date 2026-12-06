@@ -10,67 +10,37 @@ import React, {
 
 const STORAGE_KEY = 'space-shield-theme';
 
-/** @typedef {'system' | 'light' | 'dark'} ThemeMode */
+/** @typedef {'light' | 'dark'} ThemeMode */
 
 const ThemeContext = createContext(null);
 
 function readStoredMode() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === 'light' || raw === 'dark' || raw === 'system') return raw;
+    if (raw === 'light' || raw === 'dark') return raw;
   } catch {
     /* ignore */
   }
-  return 'system';
+  return 'dark';
 }
 
 function writeStoredMode(mode) {
   try {
-    if (mode === 'system') {
-      localStorage.removeItem(STORAGE_KEY);
-    } else {
-      localStorage.setItem(STORAGE_KEY, mode);
-    }
+    localStorage.setItem(STORAGE_KEY, mode);
   } catch {
     /* ignore */
   }
 }
 
-function getSystemDark() {
-  return window.matchMedia('(prefers-color-scheme: dark)').matches;
-}
-
 export function ThemeProvider({ children }) {
   const [themeMode, setThemeModeState] = useState(() => readStoredMode());
-  const [systemDark, setSystemDark] = useState(() =>
-    typeof window !== 'undefined' ? getSystemDark() : false,
-  );
 
   const setThemeMode = useCallback((mode) => {
     setThemeModeState(mode);
     writeStoredMode(mode);
   }, []);
 
-  const setToSystem = useCallback(() => {
-    setThemeModeState('system');
-    writeStoredMode('system');
-  }, []);
-
-  useEffect(() => {
-    if (themeMode !== 'system') return undefined;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = () => setSystemDark(mq.matches);
-    mq.addEventListener('change', onChange);
-    setSystemDark(mq.matches);
-    return () => mq.removeEventListener('change', onChange);
-  }, [themeMode]);
-
-  const resolvedTheme = useMemo(() => {
-    if (themeMode === 'system') {
-      return systemDark ? 'dark' : 'light';
-    }
-    return themeMode;
-  }, [themeMode, systemDark]);
+  const resolvedTheme = themeMode;
 
   useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', resolvedTheme === 'dark');
@@ -90,9 +60,8 @@ export function ThemeProvider({ children }) {
       themeMode,
       resolvedTheme,
       setThemeMode,
-      setToSystem,
     }),
-    [themeMode, resolvedTheme, setThemeMode, setToSystem],
+    [themeMode, resolvedTheme, setThemeMode],
   );
 
   return (
