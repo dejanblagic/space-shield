@@ -1,8 +1,6 @@
 # Environment Variables Setup
 
-## Backend Environment Variables
-
-Create a `.env` file in the `backend/` directory with the following variables:
+## Backend (`backend/.env`)
 
 ```env
 # MongoDB
@@ -12,50 +10,37 @@ MONGODB_URI=mongodb://localhost:27017/space-weather
 PORT=5001
 NODE_ENV=development
 
-# JWT Secret (change this in production!)
-JWT_SECRET=your-secret-key-change-in-production
+# CORS (production: your frontend URL)
+CORS_ORIGINS=http://localhost:3000,http://localhost:3001
 
-# Email Configuration (for notifications)
-# For Gmail, use an App Password, not your regular password
-EMAIL_HOST=smtp.gmail.com
-EMAIL_PORT=587
-EMAIL_USER=your-email@gmail.com
-EMAIL_PASS=your-app-password
-EMAIL_FROM=your-email@gmail.com
+# Data sync — required in production
+SYNC_SECRET=your-long-random-secret
+# On Vercel, set CRON_SECRET to the same value (or another secret you accept in syncAuth).
 
-# NOAA SWPC API (public, no key needed)
+# Auth off by default
+ENABLE_AUTH=false
+
+# NOAA (optional override)
 NOAA_API_BASE=https://services.swpc.noaa.gov
 ```
 
-## Frontend Environment Variables
+Copy from `backend/.env.example` and fill in values.
 
-Create a `.env` file in the `frontend/` directory with:
+### Sync & cron
+
+- **Local dev:** `POST /api/dashboard/sync` works without a secret when `NODE_ENV` is not `production`.
+- **Production:** Set `SYNC_SECRET` (and on Vercel also `CRON_SECRET` for scheduled runs). Cron hits `GET /api/dashboard/sync` every 15 minutes (see `backend/vercel.json`).
+
+### MongoDB
+
+**Local:** run `mongod` and use `mongodb://localhost:27017/space-weather`.
+
+**Atlas:** create a cluster and paste the connection string into `MONGODB_URI`.
+
+## Frontend (`frontend/.env`)
 
 ```env
 REACT_APP_API_URL=http://localhost:5001/api
 ```
 
-## Gmail App Password Setup
-
-To use Gmail for email notifications:
-
-1. Go to your Google Account settings
-2. Enable 2-Step Verification
-3. Go to App Passwords
-4. Generate a new app password for "Mail"
-5. Use this 16-character password in `EMAIL_PASS`
-
-## MongoDB Setup
-
-### Local MongoDB
-Install MongoDB locally and ensure it's running:
-```bash
-mongod
-```
-
-### MongoDB Atlas (Cloud)
-1. Create a free account at https://www.mongodb.com/cloud/atlas
-2. Create a cluster
-3. Get your connection string
-4. Update `MONGODB_URI` in backend `.env` with your connection string
-
+For Vercel, set `REACT_APP_API_URL` to your deployed API base (e.g. `https://your-api.vercel.app/api`) **before** building the frontend.

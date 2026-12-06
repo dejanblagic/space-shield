@@ -1,58 +1,16 @@
 const axios = require('axios');
-
-const NOAA_API_BASE = process.env.NOAA_API_BASE || 'https://services.swpc.noaa.gov';
-
-const GOES_SECONDARY = {
-  '6h': {
-    xray: '/json/goes/secondary/xrays-6-hour.json',
-    proton: '/json/goes/secondary/integral-protons-6-hour.json',
-  },
-  '1d': {
-    xray: '/json/goes/secondary/xrays-1-day.json',
-    proton: '/json/goes/secondary/integral-protons-1-day.json',
-  },
-  '3d': {
-    xray: '/json/goes/secondary/xrays-3-day.json',
-    proton: '/json/goes/secondary/integral-protons-3-day.json',
-  },
-  '7d': {
-    xray: '/json/goes/secondary/xrays-7-day.json',
-    proton: '/json/goes/secondary/integral-protons-7-day.json',
-  },
-};
-
-const XRAY_BAND = '0.1-0.8nm';
-const PROTON_BAND = '>=10 MeV';
-
-function toFiniteNumber(value, fallback = 0) {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : fallback;
-  }
-  if (typeof value === 'string') {
-    const parsed = Number.parseFloat(value);
-    return Number.isFinite(parsed) ? parsed : fallback;
-  }
-  return fallback;
-}
-
-function clampKp(value) {
-  const n = toFiniteNumber(value, 0);
-  if (!Number.isFinite(n)) return 0;
-  return Math.min(9, Math.max(0, n));
-}
-
-async function fetchFromEndpoints(endpoints) {
-  let lastError = null;
-  for (const endpoint of endpoints) {
-    try {
-      const response = await axios.get(`${NOAA_API_BASE}${endpoint}`, { timeout: 30000 });
-      return response.data;
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  throw lastError || new Error('All NOAA endpoints failed');
-}
+const {
+  NOAA_API_BASE,
+  toFiniteNumber,
+  clampKp,
+  fetchFromEndpoints,
+} = require('./noaaCore');
+const {
+  fetchGoesXraySeries,
+  fetchGoesProtonSeries,
+  XRAY_BAND,
+  PROTON_BAND,
+} = require('./goesSeries');
 
 function findLatestNumericValue(data, keys, fallback = null) {
   if (!Array.isArray(data) || data.length === 0) return fallback;
@@ -282,53 +240,6 @@ async function fetchAllSpaceWeatherData() {
   }
 }
 
-async function fetchGoesSecondaryJson(endpoint) {
-  const response = await axios.get(`${NOAA_API_BASE}${endpoint}`, { timeout: 45000 });
-  return response.data;
-}
-
-/**
- * GOES X-ray flux time series (one band) for charts.
- * @param {string} windowKey - '6h' | '1d' | '3d' | '7d'
- */
-async function fetchGoesXraySeries(windowKey = '6h') {
-  const paths = GOES_SECONDARY[windowKey] || GOES_SECONDARY['6h'];
-  const raw = await fetchGoesSecondaryJson(paths.xray);
-  if (!Array.isArray(raw)) return [];
-
-  const points = [];
-  for (const row of raw) {
-    if (!row || row.energy !== XRAY_BAND) continue;
-    const t = new Date(row.time_tag).getTime();
-    const flux = toFiniteNumber(row.flux, NaN);
-    if (!Number.isFinite(t) || !Number.isFinite(flux) || flux <= 0) continue;
-    points.push({ t, time: row.time_tag, flux });
-  }
-  points.sort((a, b) => a.t - b.t);
-  return points;
-}
-
-/**
- * GOES integral proton flux (>=10 MeV) for charts.
- * @param {string} windowKey - '6h' | '1d' | '3d' | '7d'
- */
-async function fetchGoesProtonSeries(windowKey = '6h') {
-  const paths = GOES_SECONDARY[windowKey] || GOES_SECONDARY['6h'];
-  const raw = await fetchGoesSecondaryJson(paths.proton);
-  if (!Array.isArray(raw)) return [];
-
-  const points = [];
-  for (const row of raw) {
-    if (!row || row.energy !== PROTON_BAND) continue;
-    const t = new Date(row.time_tag).getTime();
-    const flux = toFiniteNumber(row.flux, NaN);
-    if (!Number.isFinite(t) || !Number.isFinite(flux) || flux <= 0) continue;
-    points.push({ t, time: row.time_tag, flux });
-  }
-  points.sort((a, b) => a.t - b.t);
-  return points;
-}
-
 module.exports = {
   fetchSolarWindData,
   fetchKIndexData,
@@ -337,7 +248,6 @@ module.exports = {
   fetchAllSpaceWeatherData,
   fetchGoesXraySeries,
   fetchGoesProtonSeries,
-  GOES_SECONDARY,
   XRAY_BAND,
   PROTON_BAND,
 };

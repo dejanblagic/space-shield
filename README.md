@@ -1,205 +1,57 @@
-# Space Weather Alert Platform for Satellite Operators
+# Sunshell (Space Shield)
 
-A comprehensive MVP platform for monitoring space weather conditions and alerting satellite operators of potential risks.
+Open-source space weather dashboard: 3D Earth globe with aurora and magnetosphere, NOAA live imagery, GOES flux charts, and historical event log.
 
 ## Features
 
-- 🌐 Real-time space weather dashboard
-- 📧 Automated email alert system
-- 👤 Satellite operator account management
-- 📊 Historical event log
-- ⚠️ Risk status indicator (Safe/Caution/Danger)
+- 3D globe (React Three Fiber): OVATION aurora, solar wind, magnetopause
+- Observations: SUVI, SDO, GONG, coronagraphs, Kp / solar wind charts
+- History: stored NOAA-derived metrics in MongoDB
+- Backend proxies for NOAA, SDO, JSOC, GONG (CORS-friendly)
 
-## Tech Stack
+## Tech stack
 
-### Frontend
-- React
-- Tailwind CSS
-- Recharts (data visualization)
+- **Frontend:** React 18, Tailwind, Recharts, Three.js
+- **Backend:** Node.js / Express 5, MongoDB
+- **Data:** NOAA SWPC (public APIs)
+
+## Quick start
 
 ### Backend
-- Node.js/Express
-- MongoDB
-- Cron jobs for data fetching
-- Email notifications
 
-## Data Sources
-
-- NOAA SWPC API (Solar wind speed, geomagnetic K-index, solar flares, atmospheric drag)
-
-## Getting Started
-
-### Backend Setup
 ```bash
 cd backend
+cp .env.example .env
 npm install
 npm run dev
 ```
 
-### Frontend Setup
+### Frontend
+
 ```bash
 cd frontend
+cp .env.example .env
 npm install
 npm start
 ```
 
-## Environment Variables
+See [ENV_SETUP.md](ENV_SETUP.md) for variables (`MONGODB_URI`, `REACT_APP_API_URL`, `SYNC_SECRET`, `CORS_ORIGINS`).
 
-### Backend (.env)
-Create a `.env` file in the `backend/` directory:
+## Production notes
 
-```env
-# MongoDB
-MONGODB_URI=mongodb://localhost:27017/space-weather
+- Set `SYNC_SECRET` and `CRON_SECRET` (Vercel Cron hits `GET /api/dashboard/sync` every 15 minutes — see `backend/vercel.json`).
+- Auth API is **off** unless `ENABLE_AUTH=true`.
+- Configure `CORS_ORIGINS` and `REACT_APP_API_URL` for your deployed URLs.
 
-# Server
-PORT=5001
-NODE_ENV=development
+## API (summary)
 
-# JWT Secret
-JWT_SECRET=your-secret-key-change-in-production
-
-# Email Configuration (for notifications)
-EMAIL_HOST=smtp.gmail.com
-EMAIL_PORT=587
-EMAIL_USER=your-email@gmail.com
-EMAIL_PASS=your-app-password
-EMAIL_FROM=your-email@gmail.com
-
-# NOAA SWPC API (public, no key needed)
-NOAA_API_BASE=https://services.swpc.noaa.gov
-```
-
-**Note:** For Gmail, you'll need to generate an App Password (not your regular password) in your Google Account settings.
-
-### Frontend (.env)
-Create a `.env` file in the `frontend/` directory:
-
-```env
-REACT_APP_API_URL=http://localhost:5001/api
-```
-
-## Prerequisites
-
-- Node.js (v14 or higher)
-- MongoDB (running locally or MongoDB Atlas connection string)
-- npm or yarn
-
-## Installation
-
-1. **Clone the repository** (if applicable)
-
-2. **Install backend dependencies:**
-```bash
-cd backend
-npm install
-```
-
-3. **Install frontend dependencies:**
-```bash
-cd frontend
-npm install
-```
-
-4. **Set up MongoDB:**
-   - Install MongoDB locally, or
-   - Use MongoDB Atlas and update `MONGODB_URI` in backend `.env`
-
-5. **Configure environment variables:**
-   - Copy `.env.example` files (if available) or create `.env` files as shown above
-   - Update with your actual values
-
-## Running the Application
-
-### Development Mode
-
-1. **Start MongoDB** (if running locally):
-```bash
-mongod
-```
-
-2. **Start the backend server:**
-```bash
-cd backend
-npm run dev
-```
-The backend will run on `http://localhost:5001`
-
-3. **Start the frontend:**
-```bash
-cd frontend
-npm start
-```
-The frontend will run on `http://localhost:3000`
-
-### Production Build
-
-**Backend:**
-```bash
-cd backend
-npm start
-```
-
-**Frontend:**
-```bash
-cd frontend
-npm run build
-```
-The build folder will contain the production-ready static files.
-
-## Features Overview
-
-### Dashboard
-- Real-time space weather metrics
-- Risk status indicator (Safe/Caution/Danger)
-- Interactive charts showing trends over 24 hours
-- Solar flare information
-
-### Alerts
-- View all received alerts
-- Acknowledge alerts
-- Email notifications when thresholds are exceeded
-
-### History
-- Browse historical space weather data
-- Filter by date range
-- View statistics
-
-### Profile
-- Update company and satellite information
-- Configure alert thresholds
-- Enable/disable email notifications
-
-## API Endpoints
-
-### Authentication
-- `POST /api/auth/register` - Register new user
-- `POST /api/auth/login` - Login user
-- `GET /api/auth/me` - Get current user
-- `PUT /api/auth/me` - Update user profile
-
-### Dashboard
-- `GET /api/dashboard/current` - Get latest space weather data
-- `GET /api/dashboard/recent` - Get recent data for charts
-
-### Alerts
-- `GET /api/alerts` - Get user alerts
-- `PUT /api/alerts/:alertId/acknowledge` - Acknowledge alert
-- `GET /api/alerts/unacknowledged/count` - Get unacknowledged count
-
-### History
-- `GET /api/history` - Get historical data
-- `GET /api/history/stats` - Get statistics
-
-## Data Fetching
-
-The backend automatically fetches space weather data from NOAA SWPC API every 15 minutes using cron jobs. The system:
-- Fetches solar wind speed, K-index, and solar flare data
-- Calculates atmospheric drag
-- Assesses risk status
-- Sends email alerts to users when thresholds are exceeded
+| Area | Routes |
+|------|--------|
+| Health | `GET /api/health` |
+| Dashboard | `GET /api/dashboard/current`, `/recent`, GOES, image proxies |
+| Sync | `GET\|POST /api/dashboard/sync` (Bearer secret in production) |
+| History | `GET /api/history`, `/history/stats` |
 
 ## License
 
 ISC
-

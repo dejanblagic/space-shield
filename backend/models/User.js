@@ -24,9 +24,8 @@ const userSchema = new mongoose.Schema({
     trim: true,
   },
   alertThresholds: {
-    solarWindSpeed: { type: Number, default: 500 }, // km/s
-    kIndex: { type: Number, default: 5 }, // K-index threshold
-    enableEmailAlerts: { type: Boolean, default: true },
+    solarWindSpeed: { type: Number, default: 500 },
+    kIndex: { type: Number, default: 5 },
   },
   createdAt: {
     type: Date,
